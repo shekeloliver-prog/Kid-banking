@@ -2,13 +2,14 @@ import { createClient } from '@libsql/client';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync } from 'node:fs';
 import { HttpError } from './util.js';
+import { MIGRATIONS } from './migrations.js';
 import { dirname } from 'node:path';
 
 // One async interface over libSQL (SQLite). The same code runs against a local file on your laptop or a
 // server with a disk, and against a hosted Turso database on serverless/free hosts — the only difference is
 // the URL. Money is always integer cents; `users.balance_cents` is the spendable balance and `transactions`
 // is the append-only history shown in the UI.
-const SCHEMA = `
+export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   role          TEXT NOT NULL CHECK (role IN ('parent', 'kid')),
@@ -115,6 +116,12 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 CREATE INDEX IF NOT EXISTS rate_limits_updated ON rate_limits(updated_at);
 `;
 
+// The schema as individual statements, so it can run as one all-or-nothing batch (executeMultiple can leave a
+// half-run statement on the connection when it hits a lock, which then poisons every retry).
+const SCHEMA_STATEMENTS = SCHEMA.split(/;[ \t]*\n/).map((t) => t.trim()).filter((t) => t && !/^(--[^\n]*\n?)+$/.test(t));
+
+const BASE_TABLES = ['users', 'sessions', 'kid_controls', 'transactions', 'goals', 'money_requests', 'notifications', 'rate_limits'];
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const isBusy = (err) => /SQLITE_BUSY|database is locked|SQLITE_LOCKED/i.test(String(err?.message ?? err));
 const plain = (row) => ({ ...row });
@@ -145,14 +152,52 @@ export class Db {
   }
 
   async #init() {
+    // Fast path (nearly every cold start): one plain read, no write lock. If the newest migration is already recorded
+    // the database is fully set up. The base tables are frozen — later changes always arrive as migrations.
+    try {
+      const rs = await this.client.execute('SELECT MAX(version) AS v FROM schema_migrations');
+      if ((rs.rows[0]?.v ?? 0) >= MIGRATIONS[MIGRATIONS.length - 1].version) return;
+    } catch {
+      /* no schema_migrations table yet: a new or pre-migration database — fall through to the full setup */
+    }
+    // Several processes (or serverless instances) may start together on one database: be patient and jitter the retries.
     for (let attempt = 0; ; attempt++) {
       try {
-        await this.client.executeMultiple(SCHEMA);
+        // Version 1: idempotent CREATE ... IF NOT EXISTS, all or nothing. The base tables never change after that, so a
+        // database that already has them skips this write entirely: instances starting together then only contend for
+        // the (tiny, retried) migration transaction instead of all fighting over the schema batch.
+        const have = await this.client.execute(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN (${BASE_TABLES.map((t) => `'${t}'`).join(',')})`);
+        if (have.rows[0].n < BASE_TABLES.length) await this.client.batch(SCHEMA_STATEMENTS, 'write');
+        await this.client.execute(
+          'CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)',
+        );
+        for (const migration of MIGRATIONS) await this.#migrate(migration);
         return;
       } catch (err) {
-        if (isBusy(err) && attempt < 4) await sleep(60 * 2 ** attempt);
+        if (isBusy(err) && attempt < 12) await sleep(Math.min(50 * 2 ** attempt, 600) * (0.5 + Math.random()));
         else throw err;
       }
+    }
+  }
+
+  /**
+   * Applies one migration unless it is already recorded. The steps and the record of them go in as ONE all-or-nothing
+   * batch (the same trick as the base schema: an interactive transaction can be left half-open when it hits a lock).
+   * If another instance applied it first, our batch rolls back whole (duplicate column / duplicate version) and we
+   * simply see that it is recorded now.
+   */
+  async #migrate({ version, name, statements }) {
+    const recorded = async () => (await this.client.execute({ sql: 'SELECT 1 AS x FROM schema_migrations WHERE version = ?', args: [version] })).rows.length > 0;
+    if (await recorded()) return;
+    try {
+      await this.client.batch(
+        [...statements, { sql: 'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)', args: [version, name, new Date().toISOString()] }],
+        'write',
+      );
+    } catch (err) {
+      if (isBusy(err)) throw err; // the caller waits a moment and tries again
+      if (await recorded()) return;
+      throw err;
     }
   }
 

@@ -1,14 +1,17 @@
 import { h } from './dom.js';
 import { icon, logo } from './icons.js';
 import { api } from './api.js';
-import { avatar, toast, formModal, passwordField } from './ui.js';
+import { avatar, toast, formModal, passwordField, identityPicker } from './ui.js';
 import { timeAgo } from './format.js';
+import { getTheme, setTheme, THEMES } from './theme.js';
 
 export const state = { user: null, unread: 0, pending: 0, listeners: new Set() };
 export const onState = (fn) => {
   state.listeners.add(fn);
   return () => state.listeners.delete(fn);
 };
+/** Called when the signed-in person changes, so shells from an earlier session stop listening. */
+export const clearStateListeners = () => state.listeners.clear();
 export function setCounts({ unread, pending }) {
   state.unread = unread ?? state.unread;
   state.pending = pending ?? state.pending;
@@ -114,15 +117,51 @@ function changePasswordDialog(user) {
 }
 export { changePasswordDialog };
 
+/** A kid picks their own avatar and colour. The header and menu update straight away. */
+function profileDialog(user) {
+  const picker = identityPicker({ avatar: user.avatar, color: user.color, name: user.name, caption: 'This is how you look in Nestly' });
+  formModal({
+    title: 'Make it mine',
+    subtitle: 'Pick the avatar and colour you like best.',
+    fields: picker.nodes,
+    submitLabel: 'Save',
+    accent: user.color,
+    onSubmit: async () => {
+      const r = await api.patch('/kid/profile', picker.get());
+      state.user = { ...state.user, avatar: r.user.avatar, color: r.user.color };
+      setCounts({});
+      toast('Looking good!', { emoji: r.user.avatar });
+    },
+  });
+}
+
+const THEME_LABEL = { system: 'Match my device', light: 'Light', dark: 'Dark' };
+function themeMenuItem() {
+  const label = h('span', null);
+  const btn = h('button', { role: 'menuitem', type: 'button' }, icon('moon', 18), h('span', { class: 'grow' }, 'Appearance'), label);
+  const sync = () => (label.textContent = THEME_LABEL[getTheme()]);
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation(); // stay open so the change is visible
+    setTheme(THEMES[(THEMES.indexOf(getTheme()) + 1) % THEMES.length]);
+    sync();
+  });
+  sync();
+  return btn;
+}
+
 function userMenu(user, onLogout) {
-  const btn = h('button', { class: 'icon-btn user-btn', type: 'button', 'aria-label': 'Account menu', style: { padding: '0', border: '0', background: 'none' } }, avatar(user.role === 'kid' ? user : { ...user, avatar: user.name.trim()[0]?.toUpperCase() ?? '?', color: 'violet' }, 'sm'));
+  const face = (u) => avatar(u.role === 'kid' ? u : { ...u, avatar: u.name.trim()[0]?.toUpperCase() ?? '?', color: 'violet' }, 'sm');
+  const btn = h('button', { class: 'icon-btn user-btn', type: 'button', 'aria-label': 'Account menu', style: { padding: '0', border: '0', background: 'none' } }, face(user));
+  if (user.role === 'kid') onState(() => btn.replaceChildren(face(state.user)));
   return dropdown(btn, (close) =>
     h(
       'div',
       { class: 'menu', role: 'menu' },
       h('div', { class: 'menu-label' }, user.role === 'kid' ? `@${user.username}` : user.email),
       user.role === 'parent' ? h('button', { role: 'menuitem', onClick: () => { close(); location.hash = '#/settings'; } }, icon('sliders', 18), 'Settings') : null,
-      user.role === 'kid' ? h('button', { role: 'menuitem', onClick: () => { close(); changePasswordDialog(user); } }, icon('key', 18), 'Change my PIN') : null,
+      user.role === 'kid' ? h('button', { role: 'menuitem', onClick: () => { close(); profileDialog(state.user); } }, icon('sparkle', 18), 'Make it mine') : null,
+      user.role === 'kid' ? h('button', { role: 'menuitem', onClick: () => { close(); changePasswordDialog(state.user); } }, icon('key', 18), 'Change my PIN') : null,
+      themeMenuItem(),
       h('button', { role: 'menuitem', onClick: onLogout }, icon('logout', 18), 'Log out'),
     ),
   );
@@ -130,22 +169,26 @@ function userMenu(user, onLogout) {
 
 // ───────────── shells ─────────────
 const PARENT_NAV = [
-  { href: '#/', label: 'Home', icon: 'home', match: (p) => p === '/' },
-  { href: '#/kids', label: 'Kids', icon: 'users', match: (p) => p.startsWith('/kids') },
-  { href: '#/requests', label: 'Requests', icon: 'inbox', match: (p) => p === '/requests', badge: true },
+  { href: '#/', label: 'Home', icon: 'home', match: (p) => p === '/', tab: true },
+  { href: '#/kids', label: 'Kids', icon: 'users', match: (p) => p.startsWith('/kids'), tab: true },
+  { href: '#/chores', label: 'Chores', icon: 'check', match: (p) => p === '/chores', tab: true },
+  { href: '#/requests', label: 'Requests', icon: 'inbox', match: (p) => p === '/requests', badge: true, tab: true },
   { href: '#/activity', label: 'Activity', icon: 'list', match: (p) => p === '/activity' },
+  { href: '#/insights', label: 'Insights', icon: 'trend', match: (p) => p === '/insights' },
   { href: '#/funding', label: 'Funding', icon: 'wallet', match: (p) => p === '/funding' },
-  { href: '#/settings', label: 'Settings', icon: 'sliders', match: (p) => p === '/settings', desktopOnly: true },
+  { href: '#/settings', label: 'Settings', icon: 'sliders', match: (p) => p === '/settings' },
 ];
+// Phones only have room for five tabs; everything else lives behind "More".
+const MORE_TAB = { href: '#/more', label: 'More', icon: 'more', match: (p) => ['/more', '/activity', '/insights', '/funding', '/settings'].includes(p) };
 
 export function buildParentShell(user, onLogout) {
   const host = h('main', { class: 'main', id: 'view', tabindex: '-1' });
   const links = PARENT_NAV.map((n) => {
     const badge = n.badge ? h('span', { class: 'badge', hidden: true }) : null;
-    const a = h('a', { href: n.href, class: n.desktopOnly ? 'desktop-only' : '' }, icon(n.icon, 21), h('span', null, n.label), badge);
+    const a = h('a', { href: n.href }, icon(n.icon, 21), h('span', null, n.label), badge);
     return { n, a, badge };
   });
-  const tabLinks = PARENT_NAV.filter((n) => !n.desktopOnly).map((n) => {
+  const tabLinks = [...PARENT_NAV.filter((n) => n.tab), MORE_TAB].map((n) => {
     const badge = n.badge ? h('span', { class: 'badge', hidden: true }) : null;
     return { n, a: h('a', { href: n.href }, icon(n.icon, 22), h('span', null, n.label), badge), badge };
   });
@@ -194,6 +237,8 @@ export function buildParentShell(user, onLogout) {
 const KID_NAV = [
   { href: '#/', label: 'Home', icon: 'home', match: (p) => p === '/' },
   { href: '#/goals', label: 'Goals', icon: 'target', match: (p) => p === '/goals' },
+  { href: '#/chores', label: 'Chores', icon: 'check', match: (p) => p === '/chores' },
+  { href: '#/learn', label: 'Learn', icon: 'book', match: (p) => p.startsWith('/learn') },
   { href: '#/activity', label: 'Activity', icon: 'list', match: (p) => p === '/activity' },
   { href: '#/ask', label: 'Ask', icon: 'hand', match: (p) => p === '/ask' },
 ];
@@ -201,16 +246,21 @@ const KID_NAV = [
 export function buildKidShell(user, onLogout) {
   const host = h('main', { class: 'kid-main', id: 'view', tabindex: '-1' });
   const links = KID_NAV.map((n) => ({ n, a: h('a', { href: n.href }, icon(n.icon, 20), h('span', null, n.label)) }));
+  const face = h('span', { class: 'face' }, avatar(user, 'sm'));
   const el = h(
     'div',
     { class: 'kid-shell', dataset: { color: user.color } },
     h(
       'header',
       { class: 'kid-top' },
-      h('div', { class: 'kid-top-in' }, avatar(user, 'sm'), h('b', { style: { fontSize: '18px' } }, user.name), h('nav', { class: 'kid-nav', 'aria-label': 'Main' }, links.map((l) => l.a)), h('div', { style: { flex: 1 } }), notificationsBell(), userMenu(user, onLogout)),
+      h('div', { class: 'kid-top-in' }, face, h('b', { style: { fontSize: '1.125rem' }, title: user.name }, user.name), h('nav', { class: 'kid-nav', 'aria-label': 'Main' }, links.map((l) => l.a)), h('div', { style: { flex: 1 } }), notificationsBell(), userMenu(user, onLogout)),
     ),
     host,
   );
+  onState(() => {
+    face.replaceChildren(avatar(state.user, 'sm'));
+    el.dataset.color = state.user.color;
+  });
   const setActive = (path) => {
     for (const l of links) {
       if (l.n.match(path)) l.a.setAttribute('aria-current', 'page');

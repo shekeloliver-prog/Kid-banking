@@ -4,11 +4,15 @@ import { api } from '../../api.js';
 import { defineView } from '../../view.js';
 import { state, changePasswordDialog } from '../../shell.js';
 import { toast, textField } from '../../ui.js';
+import { rulesCard, displayCard, devicesCard, dataCard } from './account.js';
 
 export const settingsView = defineView({
   title: 'Settings',
-  load: () => api.get('/me'),
-  render: ({ user }) => {
+  load: async () => {
+    const [me, rules] = await Promise.all([api.get('/me'), api.get('/rules')]);
+    return { ...me, ...rules };
+  },
+  render: ({ user, rules }) => {
     const name = textField({ label: 'Your name', value: user.name, maxlength: 60 });
     const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [user.timezone];
     if (!zones.includes(user.timezone)) zones.unshift(user.timezone);
@@ -31,10 +35,15 @@ export const settingsView = defineView({
         setBusy(save, false);
       }
     });
+    if ((location.hash.split('?')[1] ?? '').includes('focus=rules')) setTimeout(() => document.getElementById('rules')?.scrollIntoView({ block: 'start' }), 60);
     return h('div', { class: 'stack-lg', style: { maxWidth: '640px' } },
       h('header', { class: 'page-head', style: { marginBottom: '0' } }, h('div', null, h('h1', null, 'Settings'), h('p', null, user.email))),
       h('section', { class: 'card' }, h('h2', { class: 'card-title', style: { marginBottom: '16px' } }, 'Profile'), form),
+      rulesCard({ rules }),
+      displayCard(),
       h('section', { class: 'card' }, h('div', { class: 'control' }, h('div', null, h('b', null, 'Password'), h('div', { class: 'desc' }, 'Changing it signs you out on other devices.')), h('button', { class: 'btn btn-sm', onClick: () => changePasswordDialog(user) }, icon('key', 16), 'Change'))),
+      devicesCard(),
+      dataCard(user),
       h('section', { class: 'card' }, h('h2', { class: 'card-title' }, 'About practice money'), h('p', { class: 'text-2', style: { marginTop: '8px' } }, 'Nestly is currently a practice bank: balances are play money and nothing here is connected to a real bank account or card. Linking real cards is coming later.')));
   },
 });

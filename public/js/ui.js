@@ -1,8 +1,9 @@
 import { h, setBusy } from './dom.js';
 import { icon } from './icons.js';
-import { money, parseMoney, dayLabel, timeOnly, CATEGORY, moneyCompact, formatDay } from './format.js';
+import { money, parseMoney, dayLabel, timeOnly, CATEGORY, CATEGORY_LABEL, moneyCompact, formatDay, AVATARS, COLORS } from './format.js';
 
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Either the device asks for less motion, or the person turned on "Reduce motion" in Nestly's settings.
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduce';
 
 // ───────────────────────── small pieces ─────────────────────────
 
@@ -259,6 +260,10 @@ export function describeTx(tx, view) {
       return { icon: 'target', tone: 'warn', title: view === 'parent' ? `${who} took money out of “${goalName}”` : `Took out of “${goalName}”`, sub: null, neutral: true };
     case 'goal_purchase':
       return { icon: 'gift', tone: 'neg', title: view === 'parent' ? `${who} bought “${goalName}”` : `Bought “${goalName}”`, sub: '🎉 Goal reached' };
+    case 'chore_out':
+      return { icon: 'check', tone: 'info', title: `Chore reward to ${cp}`, sub: tx.note };
+    case 'chore_in':
+      return { icon: 'check', tone: 'pos', title: 'Chore reward', sub: tx.note ?? `From ${cp}` };
     default:
       return { icon: 'list', tone: '', title: tx.kind, sub: tx.note };
   }
@@ -328,7 +333,9 @@ const niceMax = (v) => {
 const tick = (c) => (c === 0 ? '$0' : c >= 100000 ? `$${c / 100000}K` : c % 100 ? `$${(c / 100).toFixed(2)}` : `$${c / 100}`);
 
 /** Spending by day: HTML columns so labels, hover and keyboard focus all just work. */
-export function spendChart(days) {
+export function spendChart(days, { tipTitle, axisLabel, unit = 'spent' } = {}) {
+  tipTitle ??= (d) => formatDay(d.date, { weekday: 'long', month: 'short', day: 'numeric' });
+  axisLabel ??= (d) => formatDay(d.date, { month: 'numeric', day: 'numeric' });
   const peak = niceMax(Math.max(...days.map((d) => d.spentCents)));
   const root = h('div', { class: 'chart' });
   const plot = h('div', { class: 'chart-plot' });
@@ -337,11 +344,15 @@ export function spendChart(days) {
   const tip = h('div', { class: 'chart-tip', 'aria-hidden': 'true' });
   const cols = h('div', { class: 'chart-cols', style: { '--n': days.length } });
   const show = (col, d) => {
-    tip.replaceChildren(h('b', null, money(d.spentCents)), h('span', null, formatDay(d.date, { weekday: 'long', month: 'short', day: 'numeric' })));
+    tip.replaceChildren(h('b', null, money(d.spentCents)), h('span', null, tipTitle(d)));
     const pr = plot.getBoundingClientRect();
     const cr = col.getBoundingClientRect();
     const barTop = pr.height * (1 - d.spentCents / peak);
-    tip.style.left = `${cr.left - pr.left + cr.width / 2 + 38}px`;
+    // Keep the tooltip inside the chart's card so a bar near the edge can't push it off-screen and widen the page.
+    const boxWidth = plot.parentNode.getBoundingClientRect().width;
+    const half = tip.offsetWidth / 2;
+    const wanted = cr.left - pr.left + cr.width / 2 + 38;
+    tip.style.left = `${Math.min(Math.max(wanted, half + 2), Math.max(half + 2, boxWidth - half - 2))}px`;
     tip.style.top = `${Math.max(barTop, 46) - 6}px`;
     tip.classList.add('show');
   };
@@ -350,7 +361,7 @@ export function spendChart(days) {
     const col = h('button', {
       type: 'button',
       class: `chart-col ${d.spentCents ? '' : 'zero'}`,
-      'aria-label': `${formatDay(d.date, { weekday: 'long', month: 'long', day: 'numeric' })}: ${money(d.spentCents)} spent`,
+      'aria-label': `${tipTitle(d)}: ${money(d.spentCents)} ${unit}`,
     }, h('div', { class: 'bar', style: { '--h': d.spentCents / peak, '--i': i } }));
     col.addEventListener('pointerenter', () => show(col, d));
     col.addEventListener('focus', () => show(col, d));
@@ -359,12 +370,12 @@ export function spendChart(days) {
     cols.appendChild(col);
   });
   plot.append(grid, cols);
-  const axis = h('div', { class: 'chart-x', style: { '--n': days.length } }, days.map((d, i) => h('span', null, i % 2 === (days.length - 1) % 2 ? formatDay(d.date, { month: 'numeric', day: 'numeric' }) : '')));
+  const axis = h('div', { class: 'chart-x', style: { '--n': days.length } }, days.map((d, i) => h('span', null, i % 2 === (days.length - 1) % 2 || days.length <= 7 ? axisLabel(d) : '')));
   const table = h(
     'details',
     { class: 'chart-table' },
     h('summary', null, 'View as table'),
-    h('table', null, h('thead', null, h('tr', null, h('th', null, 'Day'), h('th', null, 'Spent'))), h('tbody', null, days.slice().reverse().map((d) => h('tr', null, h('td', null, formatDay(d.date)), h('td', null, money(d.spentCents)))))),
+    h('table', null, h('thead', null, h('tr', null, h('th', null, 'When'), h('th', null, 'Spent'))), h('tbody', null, days.slice().reverse().map((d) => h('tr', null, h('td', null, tipTitle(d)), h('td', null, money(d.spentCents)))))),
   );
   root.append(h('div', { style: { position: 'relative' } }, plot, tip), axis, table);
   return root;
@@ -428,4 +439,151 @@ export function confetti() {
     else canvas.remove();
   };
   requestAnimationFrame(frame);
+}
+
+/** Horizontal bars for "where the money goes". One hue, sorted, direct value labels, table view for screen readers. */
+export function categoryBars(categories) {
+  const max = Math.max(1, ...categories.map((c) => c.spentCents));
+  const total = categories.reduce((s, c) => s + c.spentCents, 0);
+  const rows = categories.map((c) => {
+    const meta = CATEGORY_LABEL[c.category] ?? CATEGORY_LABEL.other;
+    return h(
+      'li',
+      { class: 'hbar-row' },
+      h('span', { class: 'hbar-label' }, h('span', { 'aria-hidden': 'true' }, meta.emoji), meta.label),
+      h('span', { class: 'hbar-track', role: 'img', 'aria-label': `${meta.label}: ${money(c.spentCents)}, ${Math.round((c.spentCents / total) * 100)} percent` }, h('span', { class: 'hbar-fill', style: { '--w': c.spentCents / max } })),
+      h('span', { class: 'hbar-value' }, money(c.spentCents)),
+    );
+  });
+  return h('div', null, h('ul', { class: 'hbars' }, rows));
+}
+
+/** The kid's badge shelf: earned ones in colour, the rest ghosted so there's something to aim for. */
+export function badgeShelf(badges, { compact = false } = {}) {
+  return h(
+    'ul',
+    { class: `badges ${compact ? 'compact' : ''}`, 'aria-label': 'Badges' },
+    badges.map((b) =>
+      h(
+        'li',
+        { class: `badge-tile ${b.earned ? 'earned' : 'locked'}`, title: `${b.title} — ${b.text}${b.earned ? '' : ' (not yet)'}` },
+        h('span', { class: 'badge-emoji', 'aria-hidden': 'true' }, b.earned ? b.emoji : '🔒'),
+        h('span', { class: 'badge-title' }, b.title),
+        // Locked badges always show how to earn them (touch/keyboard users have no hover tooltip).
+        compact && b.earned ? null : h('span', { class: 'badge-text' }, b.text),
+        h('span', { class: 'sr-only' }, b.earned ? ', earned' : ', not earned yet'),
+      ),
+    ),
+  );
+}
+
+// ───────────────────────── avatar + colour picker ─────────────────────────
+
+/** Avatar and colour choosers with a live preview. `get()` returns { avatar, color }. */
+export function identityPicker({ avatar: initialAvatar, color: initialColor, name = '', caption = 'This is how you’ll look in Nestly' }) {
+  let av = initialAvatar;
+  let color = initialColor;
+  const preview = h('div', { class: 'preview', dataset: { color } }, h('span'), h('div', null, h('b', { style: { fontSize: '1.0625rem' } }, name), h('div', { class: 'small muted' }, caption)));
+  const draw = () => {
+    preview.dataset.color = color;
+    preview.firstChild.replaceWith(avatar({ avatar: av, color }, 'lg'));
+  };
+  const avatars = pickerGrid({ items: AVATARS, value: av, className: 'emoji-grid', label: 'Avatar', render: (a) => h('button', { class: 'emoji-btn', 'aria-label': `Avatar ${a}` }, a), onPick: (a) => { av = a; draw(); } });
+  const colors = pickerGrid({ items: COLORS, value: color, className: 'swatches', label: 'Color', render: (c) => h('button', { class: 'swatch', dataset: { color: c }, 'aria-label': c }), onPick: (c) => { color = c; draw(); } });
+  draw();
+  return {
+    get: () => ({ avatar: av, color }),
+    nodes: [preview, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Pick an avatar'), avatars.el), h('div', { class: 'field' }, h('span', { class: 'label' }, 'Favorite color'), colors.el)],
+  };
+}
+
+// ───────────────────────── activity search + filters ─────────────────────────
+
+const RANGES = [['', 'All time'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days']];
+
+/**
+ * A segmented control of [value, label, iconName?] options. Rebuilding the buttons on a press would drop keyboard focus,
+ * so the pressed one is focused again.
+ */
+export function segmented({ label, options, get, set, className = '' }) {
+  const wrap = h('div', { class: `seg ${className}`.trim(), role: 'group', 'aria-label': label });
+  const draw = (refocus) => {
+    wrap.replaceChildren(
+      ...options.map(([value, text, ic]) =>
+        h('button', { type: 'button', 'aria-pressed': String(get() === value), onClick: () => { if (get() !== value) { set(value); draw(true); } } }, ic ? icon(ic, 15) : null, text),
+      ),
+    );
+    if (refocus) wrap.querySelector('[aria-pressed="true"]')?.focus();
+  };
+  draw(false);
+  return wrap;
+}
+
+/**
+ * An activity list with a search box, an In/Out switch and a time range above it. `fetchPage(before, query)` returns
+ * { items, nextBefore } for the current filters; `first` is the already-loaded unfiltered first page.
+ * `query()` gives the current filters as a query-string fragment (starting with "&") for things like the CSV export.
+ */
+export function filteredActivity({ view, first, fetchPage, emptyText }) {
+  const filters = { q: '', dir: '', days: '' };
+  const query = () => {
+    const p = new URLSearchParams();
+    if (filters.q) p.set('q', filters.q);
+    if (filters.dir) p.set('dir', filters.dir);
+    if (filters.days) p.set('days', filters.days);
+    const s = p.toString();
+    return s ? `&${s}` : '';
+  };
+  const host = h('div', { 'aria-live': 'polite' });
+  let seq = 0;
+
+  function show(page) {
+    let cursor = page.nextBefore;
+    const filtered = !!(filters.q || filters.dir || filters.days);
+    // While filters are on, the page must not quietly reload itself (that would wipe what you typed).
+    host.dataset.filtered = String(filtered);
+    host.replaceChildren(
+      activityList(page.items, view, {
+        hasMore: !!cursor,
+        emptyText: filtered ? 'Nothing matches those filters. Try a different word or a longer time range.' : emptyText,
+        loadMore: async () => {
+          const next = await fetchPage(cursor, query());
+          cursor = next.nextBefore;
+          return { rows: next.items, more: !!cursor };
+        },
+      }),
+    );
+  }
+
+  async function reload() {
+    const mine = ++seq;
+    host.setAttribute('aria-busy', 'true');
+    try {
+      const page = await fetchPage(null, query());
+      if (mine === seq) show(page);
+    } catch (e) {
+      // Don't leave the old list sitting under filters it doesn't match.
+      if (mine === seq) host.replaceChildren(errorState(e, reload));
+    } finally {
+      if (mine === seq) host.removeAttribute('aria-busy');
+    }
+  }
+
+  let timer;
+  const search = h('input', { class: 'input', type: 'search', placeholder: 'Search activity…', 'aria-label': 'Search activity', maxlength: 40, autocomplete: 'off', enterkeyhint: 'search' });
+  search.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const v = search.value.trim();
+      if (v !== filters.q) {
+        filters.q = v;
+        reload();
+      }
+    }, 300);
+  });
+  const dirSeg = segmented({ label: 'Money in or out', options: [['', 'All'], ['in', 'In'], ['out', 'Out']], get: () => filters.dir, set: (v) => { filters.dir = v; reload(); } });
+  const range = h('select', { class: 'select', 'aria-label': 'Time range', onChange: (e) => { filters.days = e.target.value; reload(); } }, RANGES.map(([v, label]) => h('option', { value: v }, label)));
+
+  show(first);
+  return { el: h('div', { class: 'stack' }, h('div', { class: 'filter-bar' }, h('div', { class: 'filter-search' }, icon('search', 18), search), dirSeg, range), host), query };
 }

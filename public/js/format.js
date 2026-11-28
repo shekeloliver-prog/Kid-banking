@@ -87,6 +87,13 @@ export const CATEGORY = {
   other: { emoji: '✨', label: 'Other' },
 };
 
+// Spending breakdowns also include goal purchases, which aren't a category kids can pick.
+export const CATEGORY_LABEL = { ...CATEGORY, goals: { emoji: '🎯', label: 'Savings goals' } };
+export const CHORE_EMOJI = ['🧹', '🍽️', '🗑️', '🛏️', '🐕', '🌱', '🚗', '📚', '👕', '🧺', '🪥', '🧽'];
+export const REPEAT_LABEL = { once: 'One time', daily: 'Every day', weekly: 'Every week' };
+
 export const AVATARS = ['🦊', '🐼', '🐸', '🦄', '🐯', '🐙', '🦁', '🐧', '🐨', '🐶', '🐱', '🦖', '🚀', '⚽', '🎨', '🎮'];
 export const COLORS = ['violet', 'blue', 'teal', 'green', 'amber', 'orange', 'pink', 'red'];
+export const KUDOS_EMOJI = ['⭐', '🌟', '👏', '💪', '🎉', '🏆', '❤️', '🚀', '🧠', '🙌'];
+export const CHEER_IDEAS = ['Great job today!', 'So proud of you', 'Thanks for helping out', 'Nice saving!', 'Way to go on that test', 'You stayed kind. I noticed!'];
 export const GOAL_EMOJI = ['🎯', '🚲', '🎮', '🧸', '📱', '🎧', '👟', '🎸', '⚽', '🎨', '🚀', '📚', '🎁', '🏕️', '🛹', '🐶'];

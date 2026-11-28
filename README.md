@@ -44,13 +44,31 @@ three-step setup on the home page.
   and a one-switch **pause spending** that still lets them save and ask.
 - **Approve or decline requests** (with an optional note), see a 14-day spending chart, savings goals
   and a full activity feed per kid or for everyone.
-- **Notifications** for requests, purchases, goals reached and missed allowances.
+- **Chores that pay** — assign a chore with a reward (one-time, daily or weekly). Your kid taps *I did it!*, you approve, and
+  the reward moves from your balance to theirs exactly once. Send it back with a note if it isn't done.
+- **Insights** — spending by category, week by week and per kid over 7/30/90 days; **export** all activity as a CSV.
+- **Badges** you can see on each kid's page, and **notifications** for requests, chores, purchases, goals and missed payments.
+- **Cheer them on** — send a kid a short message with an emoji (up to 10 a day each); they can say thanks and you'll be told.
+- **See their learning** — which Money Smarts lessons they've passed and their learning streak.
+- **House rules** — up to 8 family rules that show on every kid's home screen; kids get a heads-up when they change.
+- **Search the activity feed** by name, note or category, narrow it to money in or out and the last 7/30/90 days;
+  the CSV export follows whatever you've filtered.
+- **Your account, your data** — see every device you're signed in on and sign any of them out, **download everything**
+  your family has put into Nestly as a JSON file (never including passwords), or **delete the account** and all of its data.
+- **Install it** on a phone or desktop as an app, and choose light, dark or match-my-device, larger text, or reduced motion.
 
 ## What kids can do
 
 - See their balance, upcoming allowance and how much they can still spend this week.
 - **Spend** (record a purchase by category), **ask** a parent for money, and **save** toward goals
   with progress rings — hit the target and buy it, with confetti.
+- **Chores** to earn money, with a big *I did it!* button and a record of what they've earned.
+- **Money Smarts** — eight two-minute lessons (needs vs. wants, saving, goals, spending smart, earning, giving, staying safe,
+  planning) with a three-question quiz each. Scoring happens on the server, wrong answers just mean "try again", and
+  passing lessons on consecutive days builds a learning streak. Lessons never touch anyone's balance.
+- **Badges** to collect (Goal Setter, Piggy Saver, Chore Champ, Curious Mind, On a Roll, Money Whiz…).
+- **Cheers** from their parent, and the **house rules**, right on the home screen.
+- **Make it mine** — pick their own avatar and colour.
 - Their own notifications and activity history.
 
 ## How it works
@@ -62,6 +80,8 @@ server/
   routes.js         the JSON API
   seed.js           builds the demo family by replaying real operations on a moving clock
   lib/bank.js       the banking engine — every money movement is one SQLite transaction
+  lib/chores.js, badges.js, insights.js   feature modules that plug into the engine
+  lib/migrations.js versioned schema changes (applied once, race-safe, in one transaction)
   lib/auth.js       scrypt password hashing, sessions, login throttling
   config.js         picks the database from the environment
   lib/db.js         schema + one async interface over libSQL (local file or hosted Turso)
@@ -69,7 +89,7 @@ api/index.js        Vercel serverless entry (same app, no server process)
 vercel.json         Vercel config: /api rewrite, security headers, daily allowance cron
 render.yaml         Render blueprint (free plan + Turso)
 public/             the single-page app: vanilla ES modules + one stylesheet, no build step
-test/api.test.js    API tests (npm test)
+test/*.test.js      API + feature tests (npm test); test/helpers.js is the shared harness
 ```
 
 **Money safety**
@@ -163,6 +183,13 @@ still due, so it can never pay twice.
 - Prefer a server with a disk (Railway, Fly.io, a VPS)? Skip Turso: leave `TURSO_*` unset, mount a volume, and set
   `DB_PATH` to a file on it.
 
+## Upgrading a live database
+
+Schema changes live in `server/lib/migrations.js` as numbered steps. On startup each one runs at most once per database, inside a
+single write transaction that also records it in `schema_migrations`, so two instances starting at the same time can't both apply it.
+Existing accounts, balances and history are never reset. To change the schema, append a new entry — never edit an old one.
+The current version is 3 (lessons, cheers, house rules, device names for signed-in sessions).
+
 ## Tests
 
 ```bash
@@ -177,4 +204,4 @@ placeholder precisely so it can be wired up to a provider later.
 
 ## Ideas for next
 
-Chores that pay out, interest on savings, linking real cards, email/SMS alerts, and multiple parents per family.
+Linking real cards, email/SMS alerts, and multiple parents per family.
