@@ -103,7 +103,7 @@ export function createData(core) {
 
     const kids = [];
     for (const k of kidRows) {
-      const [controls, goals, requests, chores, claims, badges, lessons, cheers] = await Promise.all([
+      const [controls, goals, requests, chores, claims, badges, lessons, cheers, quests] = await Promise.all([
         q('SELECT * FROM kid_controls WHERE kid_id = ?').get(k.id),
         q('SELECT * FROM goals WHERE kid_id = ? ORDER BY id').all(k.id),
         q('SELECT * FROM money_requests WHERE kid_id = ? ORDER BY id').all(k.id),
@@ -112,6 +112,7 @@ export function createData(core) {
         q('SELECT key, earned_at FROM badges WHERE kid_id = ? ORDER BY earned_at').all(k.id),
         q('SELECT * FROM lesson_attempts WHERE kid_id = ? ORDER BY id').all(k.id),
         q('SELECT * FROM kudos WHERE kid_id = ? ORDER BY id').all(k.id),
+        q('SELECT quest_key FROM quest_done WHERE kid_id = ?').all(k.id),
       ]);
       const snap = await core.progress.snapshot(k.id);
       kids.push({
@@ -136,6 +137,7 @@ export function createData(core) {
           emoji: c.emoji,
           rewardCents: c.reward_cents,
           repeat: c.repeat,
+          dueDate: c.due_date,
           status: c.status,
           createdAt: c.created_at,
           claims: claims.filter((x) => x.chore_id === c.id).map((x) => ({ status: x.status, rewardCents: x.reward_cents, createdAt: x.created_at, decidedAt: x.decided_at })),
@@ -143,7 +145,7 @@ export function createData(core) {
         badges: badges.map((b) => ({ key: b.key, earnedAt: b.earned_at })),
         lessonAttempts: lessons.map((a) => ({ lesson: a.lesson_key, correct: a.correct, total: a.total, passed: !!a.passed, day: a.day })),
         cheers: cheers.map((c) => ({ emoji: c.emoji, message: c.message, sentAt: c.created_at, thankedAt: c.thanked_at })),
-        progress: { xp: snap.xp, level: snap.level, levelName: snap.name },
+        progress: { xp: snap.xp, level: snap.level, levelName: snap.name, questsCompleted: quests.length },
       });
     }
 

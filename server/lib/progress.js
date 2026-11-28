@@ -116,24 +116,28 @@ export function createProgress(core) {
     };
   }
 
-  /** This week's three quests: chosen on first look and remembered. */
-  async function questKeysFor(kidId, week) {
+  /**
+   * This week's three quests. They are fixed the first time the KID's own screens ask (`pin`), so a parent opening a recap or an
+   * export before chores exist can't decide a kid's week for them; until then the same picks are simply worked out again.
+   */
+  async function questKeysFor(kidId, week, { pin = false } = {}) {
     const row = await q('SELECT quests FROM quest_weeks WHERE kid_id = ? AND week = ?').get(kidId, week);
     if (row) return JSON.parse(row.quests).filter((k) => BY_KEY.has(k));
     const hasChores = !!(await q("SELECT 1 AS x FROM chores WHERE kid_id = ? AND status = 'active' LIMIT 1").get(kidId));
     const pool = QUESTS.filter((x) => hasChores || !x.needsChores);
     const keys = seededOrder(pool, `${kidId}:${week}`).slice(0, QUESTS_PER_WEEK).map((x) => x.key);
+    if (!pin) return keys;
     await q('INSERT OR IGNORE INTO quest_weeks (kid_id, week, quests) VALUES (?, ?, ?)').run(kidId, week, JSON.stringify(keys));
     return JSON.parse((await q('SELECT quests FROM quest_weeks WHERE kid_id = ? AND week = ?').get(kidId, week)).quests);
   }
 
-  /** Everything a screen needs: XP and level, this week's quests with progress. Read-only apart from remembering the week's picks. */
-  async function snapshot(kidId) {
+  /** Everything a screen needs: XP and level, this week's quests with progress. Read-only unless `pin` fixes the week's quests. */
+  async function snapshot(kidId, { pin = false } = {}) {
     const kid = await getUser(kidId);
     const zone = await parentZone(kid);
     const today = dateInZone(clock(), zone);
     const week = weekStartOf(today);
-    const keys = await questKeysFor(kidId, week);
+    const keys = await questKeysFor(kidId, week, { pin });
     const [stats, doneRows, xp] = await Promise.all([weekStats(kidId, zone, week), q('SELECT quest_key FROM quest_done WHERE kid_id = ? AND week = ?').all(kidId, week), xpOf(kidId)]);
     const recorded = new Set(doneRows.map((r) => r.quest_key));
     const quests = keys.map((key) => {
@@ -153,7 +157,7 @@ export function createProgress(core) {
    * every screen load as well as after each action that can earn something.
    */
   async function evaluate(kidId) {
-    const snap = await snapshot(kidId);
+    const snap = await snapshot(kidId, { pin: true });
     const stored = await q('SELECT level FROM kid_levels WHERE kid_id = ?').get(kidId);
     const newlyDone = snap.quests.filter((x) => x.done && !x.recorded);
     if (!newlyDone.length && stored && snap.level <= stored.level) return { snapshot: snap, newQuests: [], levelUp: null };
@@ -167,7 +171,7 @@ export function createProgress(core) {
           await notify(kidId, { icon: quest.emoji, title: `Quest complete: ${quest.title}!`, body: `+${XP.quest} XP`, link: '#/' });
         }
       }
-      const fresh = await snapshot(kidId); // XP changed if a quest was finished
+      const fresh = await snapshot(kidId, { pin: true }); // XP changed if a quest was finished
       const row = await q('SELECT level FROM kid_levels WHERE kid_id = ?').get(kidId);
       let levelUp = null;
       if (!row) {

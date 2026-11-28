@@ -112,10 +112,12 @@ export function dataKeyFromEnv(env) {
 }
 
 const group = (b32) => b32.replace(/(.{4})/g, '$1 ').trim();
+// 16 characters from a 32-letter alphabet = 80 bits. Only a plain SHA-256 of each is kept, which is safe at this strength:
+// a copy of the database can't be ground through to recover a code.
 const newRecoveryCode = () => {
-  const bytes = randomBytes(10);
+  const bytes = randomBytes(16);
   const raw = Array.from(bytes, (b) => RECOVERY_ALPHABET[b % 32]).join('');
-  return `${raw.slice(0, 5)}-${raw.slice(5)}`;
+  return raw.match(/.{4}/g).join('-');
 };
 const normaliseRecovery = (text) => String(text ?? '').toUpperCase().replace(/[\s-]/g, '');
 
@@ -180,13 +182,23 @@ export function createSecurity(core, { dataKey = null } = {}) {
     if (!row?.enabled) return false;
     const given = String(code ?? '').trim();
     if (/^\d{3}\s?\d{3}$/.test(given)) {
-      const step = verifyTotp(secretBytes(row), given, nowMs(), row.last_step);
+      let secret;
+      try {
+        secret = secretBytes(row);
+      } catch (err) {
+        // The secret can't be read (DATA_KEY changed or went missing). A code can't be checked, but a recovery code still works.
+        console.error('[security] could not read a two-factor secret:', err.message);
+        return false;
+      }
+      const step = verifyTotp(secret, given, nowMs(), row.last_step);
       if (step === null) return false;
+      // A secret stored before DATA_KEY was set is sealed now that there is a key.
+      if (dataKey && row.secret.startsWith('plain:')) await q('UPDATE totp_secrets SET secret = ? WHERE user_id = ?').run(sealSecret(base32Encode(secret), dataKey), userId);
       // The step is recorded atomically: of two requests carrying the same code, only one can win it.
       return (await q('UPDATE totp_secrets SET last_step = ? WHERE user_id = ? AND last_step < ?').run(step, userId, step)).changes === 1;
     }
     const norm = normaliseRecovery(given);
-    if (!/^[A-Z0-9]{10}$/.test(norm)) return false;
+    if (!/^[A-Z0-9]{16}$/.test(norm)) return false;
     return (await q('UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL').run(nowIso(), userId, sha256(norm))).changes === 1;
   }
 

@@ -105,7 +105,7 @@ test('setup needs the password, shows the secret once, and only turns on after a
   const done = await p.c.post('/api/security/2fa/enable', { code: codeFor(setup.secret) });
   assert.equal(done.status, 200);
   assert.equal(done.body.recoveryCodes.length, 8);
-  assert.ok(done.body.recoveryCodes.every((c) => /^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/.test(c)));
+  assert.ok(done.body.recoveryCodes.every((c) => /^([A-HJ-NP-Z2-9]{4}-){3}[A-HJ-NP-Z2-9]{4}$/.test(c)));
   assert.equal(new Set(done.body.recoveryCodes).size, 8);
   assert.deepEqual((await p.c.get('/api/security')).body.twoFactor, { enabled: true, recoveryLeft: 8 });
   assert.equal((await p.c.get('/api/me')).status, 200, 'this device stays signed in');
@@ -247,7 +247,7 @@ test('a recovery code signs you in once, in any case or spacing, and the rest ke
   const { recoveryCodes } = await enable2fa(p);
   const code = recoveryCodes[0];
   const t1 = await login(p);
-  const sloppy = code.toLowerCase().replace('-', '  ');
+  const sloppy = code.toLowerCase().replace(/-/g, '  ');
   const ok = await new Client(H.base).post('/api/auth/2fa', { ticket: t1.body.ticket, code: sloppy });
   assert.equal(ok.status, 200);
   const t2 = await login(p);
@@ -365,4 +365,66 @@ test('a parent can sign a kid out of every device', async () => {
   assert.equal((await second.get('/api/me')).status, 401);
   assert.equal((await p.c.get('/api/me')).status, 200);
   assert.equal((await (await H.newParent('Other')).c.post(`/api/kids/${kid.id}/sign-out`, {})).status, 404);
+});
+
+// ───────────────────────── found in review ─────────────────────────
+
+test('recovery codes are long enough (80 bits) that a leaked database cannot be ground through', async () => {
+  const p = await H.newParent();
+  const { recoveryCodes } = await enable2fa(p);
+  assert.ok(recoveryCodes.every((c) => c.replace(/-/g, '').length === 16));
+  assert.equal((await H.app.db.get('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ?', [p.user.id])).n, 8);
+  const old = await H.client().post('/api/auth/login', { role: 'parent', identifier: p.identifier, password: p.password });
+  assert.equal((await new Client(H.base).post('/api/auth/2fa', { ticket: old.body.ticket, code: 'ABCDE-FGHIJ' })).status, 401, 'the old 10-character shape is not accepted');
+});
+
+test('a paused kid cannot hold a session, even one that was created while the pause was being set', async () => {
+  const p = await H.newParent();
+  const kid = await H.newKid(p);
+  assert.equal((await kid.c.get('/api/me')).status, 200);
+  await H.app.db.run('UPDATE users SET login_locked = 1 WHERE id = ?', [kid.id]); // the lock lands without the sessions having been cleared
+  assert.equal((await kid.c.get('/api/me')).status, 401);
+  assert.equal((await kid.c.get('/api/kid/overview')).status, 401);
+  await H.app.db.run('UPDATE users SET login_locked = 0 WHERE id = ?', [kid.id]);
+  assert.equal((await kid.c.get('/api/me')).status, 200, 'resuming brings the same session back');
+});
+
+test('a half-finished two-factor login does not survive a password change', async () => {
+  const p = await H.newParent();
+  const { secret } = await enable2fa(p);
+  H.advance(30_000);
+  const t = await login(p);
+  assert.equal((await p.c.post('/api/auth/password', { current: p.password, next: 'a-brand-new-password' })).status, 200);
+  const late = await new Client(H.base).post('/api/auth/2fa', { ticket: t.body.ticket, code: codeFor(secret) });
+  assert.equal(late.status, 401);
+  assert.equal(late.body.error.code, 'ticket_expired');
+});
+
+test('a secret stored before DATA_KEY was set is sealed on first use; a wrong key refuses codes cleanly but recovery codes still work', async () => {
+  const p = await H.newParent();
+  const { secret, recoveryCodes } = await enable2fa(p);
+  const b32 = secret.replace(/ /g, '');
+  await H.app.db.run('UPDATE totp_secrets SET secret = ? WHERE user_id = ?', [`plain:${b32}`, p.user.id]);
+  H.advance(30_000);
+  const t = await login(p);
+  assert.equal((await new Client(H.base).post('/api/auth/2fa', { ticket: t.body.ticket, code: codeFor(secret) })).status, 200);
+  assert.match((await H.app.db.get('SELECT secret FROM totp_secrets WHERE user_id = ?', [p.user.id])).secret, /^enc:v1:/, 'now sealed');
+
+  await H.app.db.run('UPDATE totp_secrets SET secret = ? WHERE user_id = ?', [sealSecret(b32, randomBytes(32)), p.user.id]); // sealed with some other key
+  H.advance(30_000);
+  const t2 = await login(p);
+  const refused = await new Client(H.base).post('/api/auth/2fa', { ticket: t2.body.ticket, code: codeFor(secret) });
+  assert.equal(refused.status, 401, 'a clean refusal, not a 500');
+  const t3 = await login(p);
+  assert.equal((await new Client(H.base).post('/api/auth/2fa', { ticket: t3.body.ticket, code: recoveryCodes[0] })).status, 200);
+});
+
+test('a parent’s data download includes chore due dates and quest history', async () => {
+  const p = await H.newParent();
+  const kid = await H.newKid(p);
+  await p.c.post('/api/chores', { kidId: kid.id, title: 'Dishes', emoji: '🍽️', rewardCents: 200, repeat: 'once', dueDate: '2026-10-20' });
+  await H.app.db.run('INSERT INTO quest_done (kid_id, week, quest_key, done_at) VALUES (?, ?, ?, ?)', [kid.id, '2026-10-05', 'lessons_2', '2026-10-06T00:00:00Z']);
+  const data = JSON.parse((await p.c.get('/api/export.json')).raw);
+  assert.equal(data.kids[0].chores[0].dueDate, '2026-10-20');
+  assert.equal(data.kids[0].progress.questsCompleted, 1);
 });

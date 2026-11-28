@@ -192,7 +192,8 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     // A parent with two-factor sign-in gets a short-lived ticket instead of a session; a correct code completes the login.
     if (role === 'parent' && (await bank.twoFactorEnabled(user.id))) return { needsTwoFactor: true, ticket: await bank.issueLoginTicket(user.id) };
     // The PIN was right, so it's safe to say why a kid can't come in.
-    if (role === 'kid' && user.login_locked) throw new HttpError(403, 'login_locked', 'Your login is paused. Ask your parent.');
+    // Checked against a fresh read (the row above is from before the slow password check, and a pause may have started since).
+    if (role === 'kid' && (await bank.getUser(user.id)).login_locked) throw new HttpError(403, 'login_locked', 'Your login is paused. Ask your parent.');
     await startSession(ctx, user);
     return { user: userDto(await bank.getUser(user.id)), unread: await bank.unreadCount(user.id) };
   });
@@ -518,7 +519,8 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     const avatar = oneOf(ctx.body.avatar, ALL_AVATARS, { field: 'Avatar' });
     const need = avatarLevel(avatar);
     // Extra avatars are earned: a kid can only pick one their level has unlocked (parents can give any avatar).
-    if (need > 1 && (await bank.levelOf(ctx.user.id)) < need) throw new HttpError(403, 'locked', `Reach level ${need} to unlock that avatar.`);
+    // An avatar a parent already gave them is theirs to keep, so changing just the colour still works.
+    if (need > 1 && avatar !== ctx.user.avatar && (await bank.levelOf(ctx.user.id)) < need) throw new HttpError(403, 'locked', `Reach level ${need} to unlock that avatar.`);
     await bank.updateOwnProfile(ctx.user.id, { avatar, color: oneOf(ctx.body.color, COLORS, { field: 'Color' }) });
     return { user: userDto(await bank.getUser(ctx.user.id)) };
   });

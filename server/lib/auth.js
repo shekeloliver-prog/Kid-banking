@@ -119,7 +119,7 @@ export async function lookupSession(db, token, now = new Date()) {
     `SELECT u.*, s.last_seen AS session_last_seen, COALESCE(p.plan, u.plan) AS family_plan,
             (SELECT COUNT(*) FROM payment_methods m WHERE m.parent_id = COALESCE(u.parent_id, u.id)) AS family_cards
      FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN users p ON p.id = u.parent_id
-     WHERE s.token_hash = ? AND s.expires_at > ?`,
+     WHERE s.token_hash = ? AND s.expires_at > ? AND u.login_locked = 0`, // a paused kid's sessions are dead, even one created while the pause was being set
     [hash, now.toISOString()],
   );
   if (!row) return null;
@@ -139,6 +139,8 @@ export async function destroySession(db, token) {
 }
 
 export async function destroyUserSessions(db, userId, exceptToken) {
+  // A half-finished two-factor login (a "ticket") is a way in too: it goes whenever the sessions do (password or PIN changed).
+  await db.run('DELETE FROM login_tickets WHERE user_id = ?', [userId]);
   if (exceptToken) await db.run('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', [userId, sha256(exceptToken)]);
   else await db.run('DELETE FROM sessions WHERE user_id = ?', [userId]);
 }

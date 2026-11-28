@@ -229,7 +229,7 @@ test('parents see a kid’s level and quests, and the data export and deletion i
   assert.equal(detail.quests.length, 3);
 
   const exported = JSON.parse((await parent.c.get('/api/export.json')).raw);
-  assert.deepEqual(exported.kids[0].progress, { xp: 25, level: 1, levelName: 'Egg' });
+  assert.deepEqual(exported.kids[0].progress, { xp: 25, level: 1, levelName: 'Egg', questsCompleted: 0 });
 
   const other = await family();
   await progress(other.kid);
@@ -263,4 +263,29 @@ test('a version-4 database upgrades to the latest and keeps working', async () =
     for (const t of ['kid_levels', 'quest_weeks', 'quest_done', 'totp_secrets', 'recovery_codes', 'login_tickets']) assert.ok(await db.get('SELECT 1 AS x FROM sqlite_master WHERE name = ?', [t]), t);
     await db.close();
   }
+});
+
+test('an avatar a parent gave a kid stays theirs, so changing just the colour still works', async () => {
+  const { parent, kid } = await family({ quiet: false });
+  await parent.c.patch(`/api/kids/${kid.id}`, { name: 'Mia', avatar: '👑', color: 'blue' });
+  const colour = await kid.c.patch('/api/kid/profile', { avatar: '👑', color: 'pink' });
+  assert.equal(colour.status, 200);
+  assert.deepEqual([colour.body.user.avatar, colour.body.user.color], ['👑', 'pink']);
+  assert.equal((await kid.c.patch('/api/kid/profile', { avatar: '🔥', color: 'pink' })).status, 403, 'a different locked one is still locked');
+  assert.equal((await kid.c.patch('/api/kid/profile', { avatar: '🦊', color: 'pink' })).status, 200, 'and they can always go back to an everyday one');
+});
+
+test('a parent looking at a recap or a download does not fix a kid’s quests; the kid’s own first look does', async () => {
+  const { parent, kid } = await family({ quiet: false });
+  const pinned = async () => (await H.app.db.get('SELECT COUNT(*) AS n FROM quest_weeks WHERE kid_id = ?', [kid.id])).n;
+  await parent.c.get('/api/recap');
+  await parent.c.get('/api/export.json');
+  await parent.c.get(`/api/kids/${kid.id}`);
+  assert.equal(await pinned(), 0, 'nothing is decided by the parent looking');
+
+  await parent.c.post('/api/chores', { kidId: kid.id, title: 'Dishes', emoji: '🍽️', rewardCents: 100, repeat: 'once' });
+  const mine = (await kid.c.get('/api/kid/overview')).body.progress.quests.map((x) => x.key);
+  assert.equal(await pinned(), 1, 'the kid looking fixes the week');
+  const seenByParent = (await parent.c.get(`/api/kids/${kid.id}`)).body.progress.quests.map((x) => x.key);
+  assert.deepEqual(seenByParent, mine, 'and the parent sees exactly the same quests');
 });
