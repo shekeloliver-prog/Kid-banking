@@ -33,6 +33,21 @@ Demo logins (`npm run demo`):
 To start fresh instead, run `npm start`, choose **Create an account**, and follow the
 three-step setup on the home page.
 
+## Two kinds of account
+
+You pick one when you sign up, and it can't be changed later (switching would turn play dollars into real ones). To use the
+other kind, create a separate account.
+
+| | **Free practice** | **Real money** |
+| --- | --- | --- |
+| Money | Play money | Real dollars added by card |
+| Card | Not needed | **Required**: saved before the app can be used (kids wait for their parent) |
+| Adding money | "Add practice funds" (free) | "Add money": $5–$500 per top-up, up to $1,000 per 24 hours |
+| Everything else (allowances, chores, goals, lessons…) | ✅ | ✅ |
+
+Card numbers never touch this server. They are typed into the payment provider's own secure form (Stripe), and Nestly stores only
+a provider id, the brand, last four digits and expiry. See *Real-money accounts and cards* below for setup and the limits.
+
 ## What parents can do
 
 - **Create kid accounts** with a username, PIN, avatar and colour; reset a PIN; edit or remove a kid
@@ -123,7 +138,47 @@ allowance, not a backlog.
 | `DB_PATH` | `data/nestly.db` | Local SQLite file (ignored when `TURSO_DATABASE_URL` is set) |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | _unset_ | Use a hosted Turso database instead of a local file |
 | `CRON_SECRET` | _unset_ | Enables `/api/cron/allowances` (called daily by Vercel Cron) |
+| `PAYMENTS_PROVIDER` | _unset_ | `demo` offers pretend cards so real-money accounts can be tried without Stripe |
+| `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` | _unset_ | Stripe keys that turn on real-money accounts (`sk_test_`/`pk_test_` for test mode) |
+| `ALLOW_LIVE_PAYMENTS` | _unset_ | Must be `yes` for live (`sk_live_`) Stripe keys to be used. Read *Real-money accounts and cards* first |
 | `TRUST_PROXY` | `0` | Number of trusted proxies in front of the app (see *Deploy*). Makes cookies `Secure` behind TLS and reads client IPs from `X-Forwarded-For` |
+
+## Real-money accounts and cards
+
+Real-money accounts are only offered when the server has a payment provider. Without one, the sign-up screen shows "Real money" as
+unavailable and everything else works as before.
+
+**To try it with pretend cards (no account needed):** set `PAYMENTS_PROVIDER=demo`. The card screen then offers two canned cards (one
+always works, one is always declined) and no real network call is made.
+
+**To use Stripe in test mode (fake cards, no real money):**
+1. Create a free Stripe account and, in the dashboard, switch to **Test mode**. Copy the *Publishable key* (`pk_test_…`) and *Secret key* (`sk_test_…`).
+2. Set `STRIPE_SECRET_KEY` and `STRIPE_PUBLISHABLE_KEY` where you set `TURSO_DATABASE_URL` (Vercel: Project → Settings → Environment Variables; then redeploy).
+3. Sign up for a **Real money** account and add Stripe's test card `4242 4242 4242 4242` with any future expiry and any 3-digit code.
+
+The page may only talk to Stripe when Stripe is the provider (the content-security policy opens `js.stripe.com`, `api.stripe.com` and
+Stripe's frames only then).
+
+**Live (real cards) is off by default.** A live key (`sk_live_…`) is ignored, with a warning in the logs, unless you also set
+`ALLOW_LIVE_PAYMENTS=yes`. That switch exists on purpose. Please read the next section before using it.
+
+### What is and isn't built
+
+Built: card on file via Stripe's secure form, card top-ups that credit the parent's balance, per-charge and daily limits, rate limits on card
+attempts, safe handling of timeouts and crashes (every charge is recorded as pending first with its own idempotency key, then settled, and is
+credited at most once), card management, and data export/deletion that cover cards.
+
+**Not built, and needed before real people's real money:**
+- **Cash-out.** There is no way to pay money out to a bank account or refund a top-up from inside Nestly. Anything left in an account stays in Nestly.
+  A real-money bank must always give people a way to get their money back.
+- **Webhooks and disputes.** Payments are settled by the server calling Stripe, not by Stripe calling the server, so chargebacks and refunds made in
+  the Stripe dashboard are not reflected in a family's balance.
+- **Licensing and compliance.** Holding customers' money and moving it between people is regulated (money transmission or stored-value rules, KYC and
+  sanctions checks, terms of service, privacy policy, and rules for children's data such as COPPA/GDPR-K). Nestly's own ledger is not a licensed bank.
+  A licensed partner (for example a banking-as-a-service provider) is the usual route. Talk to a lawyer before turning live payments on.
+- **Real spending by kids.** What a kid "spends" is a record inside Nestly. Nothing here issues cards or pays merchants.
+
+Until those exist, use test keys or the demo provider.
 
 ## Deploy for free (Vercel or Render + Turso)
 
@@ -188,7 +243,7 @@ still due, so it can never pay twice.
 Schema changes live in `server/lib/migrations.js` as numbered steps. On startup each one runs at most once per database, inside a
 single write transaction that also records it in `schema_migrations`, so two instances starting at the same time can't both apply it.
 Existing accounts, balances and history are never reset. To change the schema, append a new entry — never edit an old one.
-The current version is 3 (lessons, cheers, house rules, device names for signed-in sessions).
+The current version is 4 (account types, saved cards and card payments, on top of lessons, cheers, house rules and device names).
 
 ## Tests
 
@@ -198,10 +253,9 @@ npm test
 
 ## Before real money
 
-This is a practice bank. Moving real money means a licensed banking/payments partner (cards,
-KYC, custody, compliance) — none of which is in this codebase. The card-linking screen is a
-placeholder precisely so it can be wired up to a provider later.
+Free practice accounts are play money. Real-money accounts take card payments through Stripe but are **not** a licensed bank: there is no
+cash-out, no webhooks, no KYC and no compliance work. See *What is and isn't built* above before enabling live payments.
 
 ## Ideas for next
 
-Linking real cards, email/SMS alerts, and multiple parents per family.
+Cash-out and refunds, Stripe webhooks, email/SMS alerts, and multiple parents per family.
