@@ -11,6 +11,7 @@ const MAX_ATTEMPTS_PER_LESSON_PER_DAY = 12;
 export const LESSONS = [
   {
     key: 'needs-wants',
+    track: 'basics',
     emoji: '🍎',
     title: 'Needs vs. wants',
     blurb: 'What you must have, and what is just nice to have.',
@@ -28,6 +29,7 @@ export const LESSONS = [
   },
   {
     key: 'why-save',
+    track: 'basics',
     emoji: '🐷',
     title: 'Why we save',
     blurb: 'Keep some for later so you are ready for surprises.',
@@ -45,6 +47,7 @@ export const LESSONS = [
   },
   {
     key: 'goals',
+    track: 'basics',
     emoji: '🎯',
     title: 'Setting a goal',
     blurb: 'Pick something you want and make a plan to get there.',
@@ -62,6 +65,7 @@ export const LESSONS = [
   },
   {
     key: 'smart-spend',
+    track: 'basics',
     emoji: '🛍️',
     title: 'Spend smart',
     blurb: 'Compare, wait a day, and get the most for your money.',
@@ -79,6 +83,7 @@ export const LESSONS = [
   },
   {
     key: 'earning',
+    track: 'basics',
     emoji: '🧹',
     title: 'Earning money',
     blurb: 'Money comes from work, effort and good ideas.',
@@ -96,6 +101,7 @@ export const LESSONS = [
   },
   {
     key: 'giving',
+    track: 'basics',
     emoji: '🎁',
     title: 'Sharing & giving',
     blurb: 'Money can help other people too.',
@@ -113,6 +119,7 @@ export const LESSONS = [
   },
   {
     key: 'safe',
+    track: 'basics',
     emoji: '🔐',
     title: 'Keeping money safe',
     blurb: 'Protect your PIN and say no to tricks.',
@@ -130,6 +137,7 @@ export const LESSONS = [
   },
   {
     key: 'planning',
+    track: 'basics',
     emoji: '🗺️',
     title: 'Plan before you spend',
     blurb: 'A simple plan makes your money go further.',
@@ -145,7 +153,162 @@ export const LESSONS = [
       { q: 'You planned to spend $10 but you have only $6 left. What is a smart choice?', options: ['Spend $10 anyway', 'Change the plan to fit $6', 'Pretend you have more'], answer: 1, why: 'Adjust the plan to fit what you really have.' },
     ],
   },
+  // ── Level 2: a second set once the basics are done (still open to everyone) ──
+  {
+    key: 'change',
+    emoji: '🪙',
+    title: 'Counting change',
+    blurb: 'Check what you get back when you pay.',
+    minutes: 3,
+    track: 'next',
+    learn: [
+      'Change is what you get back when you pay with more than the price. Subtract the price from what you handed over.',
+      'To make it easy, count up from the price: $3.50 to $4 is 50 cents, then to $5 is another dollar.',
+      'Check your change before you walk away. Everyone makes mistakes, even cashiers.',
+    ],
+    questions: [
+      { q: 'You buy a $3.50 snack with a $5 bill. How much change do you get?', options: ['$1.00', '$1.50', '$2.50'], answer: 1, why: '$5.00 − $3.50 = $1.50.' },
+      { q: 'You pay with a $10 bill for a $6.25 book. What is your change?', options: ['$3.75', '$4.25', '$3.25'], answer: 0, why: '$10.00 − $6.25 = $3.75.' },
+      { q: 'Why should you check your change?', options: ['Mistakes can happen', 'Cashiers always cheat', 'It is rude not to'], answer: 0, why: 'A quick check catches honest mistakes.' },
+    ],
+  },
+  {
+    key: 'percent',
+    emoji: '🏷️',
+    title: 'Sales and percents',
+    blurb: 'Work out what “10% off” really means.',
+    minutes: 3,
+    track: 'next',
+    learn: [
+      'A percent is a part out of 100. 10% off means you pay 90% of the price.',
+      'A fast trick for 10%: move the decimal one place. 10% of $40 is $4.',
+      '50% off is half price. Comparing the final prices is the best way to find the better deal.',
+    ],
+    questions: [
+      { q: 'A $20 game is 10% off. How much do you save?', options: ['$1', '$2', '$10'], answer: 1, why: '10% of $20 is $2.' },
+      { q: 'A $40 jacket is 50% off. What is the new price?', options: ['$20', '$30', '$10'], answer: 0, why: 'Half of $40 is $20.' },
+      { q: 'Which is the best deal?', options: ['$28 with no discount', '$30 with 10% off', '$29 with 5% off'], answer: 1, why: '$30 minus $3 is $27, lower than $28 or about $27.55.' },
+    ],
+  },
+  {
+    key: 'ads',
+    emoji: '📺',
+    title: 'Ads and persuasion',
+    blurb: 'Ads want you to buy. Think before you do.',
+    minutes: 3,
+    track: 'next',
+    learn: [
+      'Ads are made to make you want things. They use famous faces, bright colours and words like “limited time!”.',
+      'Rushing is a trick. A good choice still looks good after you take a moment to think.',
+      'Ask: do I really need this? Who made this ad, and why?',
+    ],
+    questions: [
+      { q: '“Only 2 left! Buy now!” What is the ad trying to do?', options: ['Help you think carefully', 'Make you hurry', 'Teach you math'], answer: 1, why: 'Pressure to hurry is a classic ad trick.' },
+      { q: 'A famous athlete wears the sneakers in the ad. Does that make them better for you?', options: ['Always', 'Not necessarily', 'Only if they are expensive'], answer: 1, why: 'A famous face does not change how the shoes fit or last.' },
+      { q: 'What is a smart question to ask after seeing an ad?', options: ['Do I really need this?', 'How fast can I buy it?', 'What will my friends say?'], answer: 0, why: 'Asking if you need it puts you back in charge.' },
+    ],
+  },
+  {
+    key: 'borrow',
+    emoji: '🤝',
+    title: 'Borrowing and paying back',
+    blurb: 'Keep promises when money changes hands.',
+    minutes: 3,
+    track: 'next',
+    learn: [
+      'Borrowing means getting something now with a promise to give it back later.',
+      'Say exactly when you will pay back, and then do it. Forgetting can hurt a friendship.',
+      'The best plan is to save a little ahead so you rarely need to borrow at all.',
+    ],
+    questions: [
+      { q: 'A friend lends you $5. What is the best way to handle it?', options: ['Pay it back when you said you would', 'Wait until they ask', 'Forget about it'], answer: 0, why: 'Keeping your word keeps the trust.' },
+      { q: 'Why is it smart to write down borrowing and lending?', options: ['So both people remember', 'To get more money', 'It is a rule for kids only'], answer: 0, why: 'Memories fade, notes do not.' },
+      { q: 'What can you do so you do not need to borrow?', options: ['Save a little ahead of time', 'Spend faster', 'Hide your wallet'], answer: 0, why: 'A small cushion means no asking.' },
+    ],
+  },
+  {
+    key: 'value',
+    emoji: '⚖️',
+    title: 'Quality vs. price',
+    blurb: 'The cheapest is not always the best deal.',
+    minutes: 3,
+    track: 'next',
+    learn: [
+      'A $5 pen that breaks in a day costs more than a $10 pen that lasts a year.',
+      'Think about “cost per use”: the price divided by how many times you will use it.',
+      'Good value is something you will use a lot and that lasts.',
+    ],
+    questions: [
+      { q: 'A $5 backpack breaks in a month. A $20 one lasts 2 years. Which is the better value?', options: ['The $5 one', 'The $20 one', 'Neither'], answer: 1, why: 'The $20 bag costs far less per month of use.' },
+      { q: 'What does “cost per use” mean?', options: ['The price divided by how many times you use it', 'The price on the tag', 'How popular it is'], answer: 0, why: 'More uses means a lower cost each time.' },
+      { q: 'Which is probably the best value?', options: ['A toy you will play with every day', 'A toy you will forget in a week', 'A toy you never really wanted'], answer: 0, why: 'Things you use a lot give you the most for your money.' },
+    ],
+  },
+  {
+    key: 'share-cost',
+    emoji: '🍕',
+    title: 'Splitting costs fairly',
+    blurb: 'Share a bill without arguments.',
+    minutes: 2,
+    track: 'next',
+    learn: [
+      'When friends share a cost, like pizza or a gift, split it fairly: the total divided by the number of people.',
+      'Agree on how to split before you buy, so nobody is surprised.',
+      'If one person ate more or gave more, talk about it kindly.',
+    ],
+    questions: [
+      { q: 'A pizza costs $12 and 3 friends split it equally. How much does each pay?', options: ['$3', '$4', '$6'], answer: 1, why: '$12 ÷ 3 = $4.' },
+      { q: 'Four friends buy a $20 gift together. How much does each pay?', options: ['$4', '$5', '$10'], answer: 1, why: '$20 ÷ 4 = $5.' },
+      { q: 'When should friends agree how to split a cost?', options: ['Before buying', 'After the bill comes', 'Never'], answer: 0, why: 'Agreeing first avoids awkward surprises.' },
+    ],
+  },
+  {
+    key: 'skills',
+    emoji: '🛠️',
+    title: 'Skills that earn',
+    blurb: 'What you can do is worth something.',
+    minutes: 3,
+    track: 'next',
+    learn: [
+      'People are paid for what they can do: fixing, cooking, drawing, coding, teaching, helping.',
+      'Practice makes a skill stronger, and a stronger skill can earn more.',
+      'You can start small and safely, like helping neighbours or running a lemonade stand with a grown-up.',
+    ],
+    questions: [
+      { q: 'Which can help someone earn more over time?', options: ['Learning a useful skill', 'Waiting for luck', 'Spending more'], answer: 0, why: 'Skills are worth more the better you get.' },
+      { q: 'Which is a safe way for a kid to practise earning?', options: ['Selling lemonade with a grown-up', 'Talking to strangers online', 'Taking money from home'], answer: 0, why: 'With a grown-up, a stand is a safe first job.' },
+      { q: 'What usually happens when you practise a skill?', options: ['You get better', 'Nothing changes', 'You have to stop'], answer: 0, why: 'Practice is how every expert started.' },
+    ],
+  },
+  {
+    key: 'scams',
+    emoji: '🎣',
+    title: 'Spotting scams',
+    blurb: 'Learn the tricks so they do not work on you.',
+    minutes: 3,
+    track: 'next',
+    learn: [
+      'Scams try to trick you into giving away money or secrets.',
+      'Warning signs: too good to be true, a rush, asking for passwords, PINs or gift cards, or a message from someone you do not know.',
+      'If something feels off: stop, do not click, and tell a grown-up.',
+    ],
+    questions: [
+      { q: 'A message says “Click to claim your free prize NOW!” What do you do?', options: ['Click quickly', 'Ignore it and tell a grown-up', 'Send it to friends'], answer: 1, why: 'Surprise prizes that rush you are scams.' },
+      { q: 'Which is a scam warning sign?', options: ['It asks for your password', 'It says hello politely', 'It sends a birthday card'], answer: 0, why: 'Real helpers never ask for your password.' },
+      { q: 'A stranger online asks for gift card numbers. What do you do?', options: ['Never share them', 'Share if they say please', 'Share half'], answer: 0, why: 'Gift card numbers are like cash. Never send them.' },
+    ],
+  },
 ];
+
+// Spread the right answers over A, B and C (the same way on every server, so scoring never depends on which instance answers).
+for (const l of LESSONS) {
+  l.questions.forEach((x, qi) => {
+    const want = (l.key.length + qi * 2 + l.key.charCodeAt(0)) % 3;
+    const shift = (want - x.answer + 3) % 3;
+    x.options = x.options.map((_, i, all) => all[(i - shift + 3) % 3]);
+    x.answer = want;
+  });
+}
 
 const BY_KEY = new Map(LESSONS.map((l) => [l.key, l]));
 
@@ -196,6 +359,7 @@ export function createLessons(core) {
         title: l.title,
         blurb: l.blurb,
         minutes: l.minutes,
+        track: l.track,
         questions: l.questions.length,
         passed: !!r?.passed,
         bestCorrect: r?.best ?? null,

@@ -2,7 +2,7 @@
 // reward moves from the parent's balance to the kid's. Approval is one transaction, so a chore can't pay twice.
 
 import { HttpError, money } from './util.js';
-import { dateInZone } from './dates.js';
+import { dateInZone, addDays } from './dates.js';
 
 export const CHORE_EMOJI = ['🧹', '🍽️', '🗑️', '🛏️', '🐕', '🌱', '🚗', '📚', '👕', '🧺', '🪥', '🧽'];
 export const REPEATS = ['once', 'daily', 'weekly'];
@@ -14,14 +14,27 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export function createChores(core) {
   const { q, atomic, notify, transfer, getUser, ownKid, nowIso, clock, parentZone, notFound } = core;
 
-  const choreDto = (c) => ({
+  const choreDto = (c, today = null) => ({
     id: c.id,
     kidId: c.kid_id,
     title: c.title,
     emoji: c.emoji,
     rewardCents: c.reward_cents,
     repeat: c.repeat,
+    dueDate: c.due_date ?? null,
+    // Only meaningful while it's still waiting to be done; `today` is the family's calendar day.
+    overdue: !!(c.due_date && today && c.due_date < today),
+    dueToday: !!(c.due_date && today && c.due_date === today),
   });
+
+  /** A due date only makes sense for a one-off chore, and can't be set in the past. */
+  async function checkDueDate(parentId, { repeat, dueDate }, existing = null) {
+    if (!dueDate) return null;
+    if (repeat !== 'once') throw new HttpError(400, 'invalid', 'Only one-time chores can have a due date.');
+    const today = dateInZone(clock(), (await getUser(parentId)).timezone);
+    if (dueDate < today && dueDate !== existing) throw new HttpError(400, 'invalid', 'Pick today or a day coming up for the due date.');
+    return dueDate;
+  }
 
   /** Single source of truth for "can this kid claim it right now?" — used by both the list and the claim. */
   function availability(chore, latest, zone) {
@@ -47,28 +60,32 @@ export function createChores(core) {
     return c;
   }
 
-  async function createChore(parentId, kidId, { title, emoji, rewardCents, repeat }) {
+  async function createChore(parentId, kidId, { title, emoji, rewardCents, repeat, dueDate = null }) {
     return atomic(async () => {
       const kid = await ownKid(parentId, kidId);
+      dueDate = await checkDueDate(parentId, { repeat, dueDate });
       const n = (await q("SELECT COUNT(*) AS n FROM chores WHERE kid_id = ? AND status = 'active'").get(kidId)).n;
       if (n >= MAX_ACTIVE_CHORES) throw new HttpError(400, 'limit', `${kid.name} already has ${MAX_ACTIVE_CHORES} chores. Remove one first.`);
-      const info = await q('INSERT INTO chores (parent_id, kid_id, title, emoji, reward_cents, repeat, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      const info = await q('INSERT INTO chores (parent_id, kid_id, title, emoji, reward_cents, repeat, due_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
         parentId,
         kidId,
         title,
         emoji,
         rewardCents,
         repeat,
+        dueDate,
         nowIso(),
       );
-      await notify(kidId, { icon: emoji, title: `New chore: ${title}`, body: `Earn ${money(rewardCents)}${repeat === 'once' ? '' : repeat === 'daily' ? ' every day' : ' every week'}`, link: '#/chores' });
+      await notify(kidId, { icon: emoji, title: `New chore: ${title}`, body: `Earn ${money(rewardCents)}${repeat === 'once' ? '' : repeat === 'daily' ? ' every day' : ' every week'}${dueDate ? ' · it has a due date' : ''}`, link: '#/chores' });
       return info.lastInsertRowid;
     });
   }
 
-  async function updateChore(parentId, choreId, { title, emoji, rewardCents, repeat }) {
-    await ownChore(parentId, choreId);
-    await q('UPDATE chores SET title = ?, emoji = ?, reward_cents = ?, repeat = ? WHERE id = ?').run(title, emoji, rewardCents, repeat, choreId);
+  async function updateChore(parentId, choreId, { title, emoji, rewardCents, repeat, dueDate = null }) {
+    const chore = await ownChore(parentId, choreId);
+    dueDate = await checkDueDate(parentId, { repeat, dueDate }, chore.due_date);
+    // A changed due date gets its reminder again.
+    await q('UPDATE chores SET title = ?, emoji = ?, reward_cents = ?, repeat = ?, due_date = ?, reminded_on = CASE WHEN due_date IS ? THEN reminded_on ELSE NULL END WHERE id = ?').run(title, emoji, rewardCents, repeat, dueDate, dueDate, choreId);
   }
 
   /** Removes a chore (history is kept). Anything still waiting on it is closed without payment. */
@@ -149,6 +166,7 @@ export function createChores(core) {
   }
 
   async function choresForParent(parentId) {
+    const today = dateInZone(clock(), (await getUser(parentId)).timezone);
     const [rows, claims, recent] = await Promise.all([
       q(
         `SELECT c.*, k.name AS kid_name, k.avatar AS kid_avatar, k.color AS kid_color,
@@ -162,7 +180,7 @@ export function createChores(core) {
     const pendingByChore = new Map(claims.map((c) => [c.choreId, c.id]));
     return {
       chores: rows.map((c) => ({
-        ...choreDto(c),
+        ...choreDto(c, today),
         kid: { id: c.kid_id, name: c.kid_name, avatar: c.kid_avatar, color: c.kid_color },
         doneCount: c.done_count,
         pendingClaimId: pendingByChore.get(c.id) ?? null,
@@ -181,9 +199,12 @@ export function createChores(core) {
       q("SELECT * FROM chore_claims WHERE id IN (SELECT MAX(id) FROM chore_claims WHERE kid_id = ? AND status IN ('pending', 'approved') GROUP BY chore_id)").all(kidId),
     ]);
     const latestBy = new Map(latestRows.map((r) => [r.chore_id, r]));
+    const today = dateInZone(clock(), zone);
     const withState = rows.map((c) => {
       const latest = latestBy.get(c.id);
-      return { ...choreDto(c), ...availability(c, latest, zone), claimId: latest?.status === 'pending' ? latest.id : null };
+      const a = availability(c, latest, zone);
+      const dto = choreDto(c, today);
+      return { ...dto, ...a, overdue: dto.overdue && a.state === 'available', claimId: latest?.status === 'pending' ? latest.id : null };
     });
     const recent = await q(
       `SELECT cc.*, c.title, c.emoji FROM chore_claims cc JOIN chores c ON c.id = cc.chore_id
@@ -197,5 +218,34 @@ export function createChores(core) {
     };
   }
 
-  return { createChore, updateChore, archiveChore, claimChore, cancelClaim, decideClaim, choresForParent, choresForKid, pendingClaimsForParent };
+  /**
+   * Reminders for chores with a due date: the kid is told on the day, the parent once if it slips past. Each is sent once
+   * (reminded_on remembers which), and a chore that has already been done is left alone.
+   */
+  async function remindDue() {
+    const from = addDays(dateInZone(clock(), 'UTC'), -3);
+    const to = addDays(dateInZone(clock(), 'UTC'), 3);
+    const rows = await q(
+      `SELECT c.id, c.title, c.emoji, c.due_date, c.reminded_on, c.kid_id, c.parent_id, p.timezone AS tz, k.name AS kid_name
+       FROM chores c JOIN users p ON p.id = c.parent_id JOIN users k ON k.id = c.kid_id
+       WHERE c.status = 'active' AND c.due_date >= ? AND c.due_date <= ?
+         AND NOT EXISTS (SELECT 1 FROM chore_claims cc WHERE cc.chore_id = c.id AND cc.status IN ('pending', 'approved'))`,
+    ).all(from, to);
+    let sent = 0;
+    for (const c of rows) {
+      const today = dateInZone(clock(), c.tz);
+      const tag = c.due_date === today ? `due:${c.due_date}` : c.due_date < today ? `late:${c.due_date}` : null;
+      if (!tag || c.reminded_on === tag) continue;
+      await atomic(async () => {
+        const won = await q('UPDATE chores SET reminded_on = ? WHERE id = ? AND (reminded_on IS NULL OR reminded_on != ?)').run(tag, c.id, tag);
+        if (!won.changes) return;
+        sent++;
+        if (tag.startsWith('due:')) await notify(c.kid_id, { icon: c.emoji, title: `Due today: ${c.title}`, body: 'Tap “I did it!” when it’s finished.', link: '#/chores' });
+        else await notify(c.parent_id, { icon: '⏰', title: `${c.kid_name} hasn’t finished “${c.title}” yet`, body: 'It was due yesterday or earlier.', link: '#/chores' });
+      });
+    }
+    return sent;
+  }
+
+  return { createChore, updateChore, archiveChore, claimChore, cancelClaim, decideClaim, choresForParent, choresForKid, pendingClaimsForParent, remindDue };
 }

@@ -1,8 +1,9 @@
 import { timingSafeEqual } from 'node:crypto';
-import { HttpError, text, cents, oneOf, password, email, username, id, timezone, AVATARS, ALL_AVATARS, avatarLevel, COLORS, CATEGORIES } from './lib/util.js';
+import { HttpError, text, cents, oneOf, password, email, username, id, timezone, ymdDate, AVATARS, ALL_AVATARS, avatarLevel, COLORS, CATEGORIES } from './lib/util.js';
 import { CHORE_EMOJI, REPEATS, MIN_REWARD_CENTS, MAX_REWARD_CENTS } from './lib/chores.js';
 import { INSIGHT_RANGES, activityCsv } from './lib/insights.js';
 import { KUDOS_EMOJI, MAX_RULES } from './lib/family.js';
+import { MAX_WEEKS_BACK } from './lib/recap.js';
 import { MIN_CHARGE_CENTS, MAX_CHARGE_CENTS, DAILY_CHARGE_CAP_CENTS, MAX_CARDS } from './lib/payments.js';
 import { RawResponse } from './lib/http.js';
 import { hashPassword, verifyPassword, burnPasswordCheck, createSession, destroySession, destroyUserSessions, purgeExpiredSessions, listSessions, revokeSession, deviceLabel, AttemptLimiter } from './lib/auth.js';
@@ -440,6 +441,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     emoji: oneOf(body.emoji ?? CHORE_EMOJI[0], CHORE_EMOJI, { field: 'Emoji' }),
     rewardCents: cents(body.rewardCents, { field: 'Reward', min: MIN_REWARD_CENTS, max: MAX_REWARD_CENTS }),
     repeat: oneOf(body.repeat ?? 'once', REPEATS, { field: 'Repeat' }),
+    dueDate: body.dueDate === undefined || body.dueDate === null || body.dueDate === '' ? null : ymdDate(body.dueDate, { field: 'Due date' }),
   });
   get('/api/chores', 'parent', (ctx) => bank.choresForParent(ctx.user.id));
   post('/api/chores', 'parent', async (ctx) => ({
@@ -478,6 +480,14 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     const data = await bank.exportFamily(ctx.user.id);
     return new RawResponse(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="nestly-data-${stamp}.json"` }, JSON.stringify(data, null, 2));
   });
+
+  // ───────────── recaps ─────────────
+  get('/api/recap', 'parent', (ctx) => {
+    const weeks = Number(ctx.query.get('weeks') ?? 0);
+    if (!Number.isInteger(weeks) || weeks < 0 || weeks > MAX_WEEKS_BACK) throw new HttpError(400, 'invalid', `Pick a week from 0 (this week) to ${MAX_WEEKS_BACK} weeks ago.`);
+    return bank.familyRecap(ctx.user.id, weeks);
+  });
+  get('/api/kid/recap', 'kid', (ctx) => bank.kidRecap(ctx.user.id));
 
   // ───────────── parent: cheers + house rules ─────────────
   post('/api/kids/:id/cheers', 'parent', async (ctx) => ({

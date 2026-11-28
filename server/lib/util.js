@@ -84,6 +84,14 @@ export function username(value) {
   return s;
 }
 
+/** A real calendar date written YYYY-MM-DD (2026-02-30 is refused). */
+export function ymdDate(value, { field = 'Date' } = {}) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ''));
+  const d = m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  if (!d || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) throw new HttpError(400, 'invalid', `${field} isn't a valid date.`);
+  return String(value);
+}
+
 export function id(value) {
   const n = Number(value);
   if (!Number.isSafeInteger(n) || n < 1) throw new HttpError(404, 'not_found', 'Not found.');
