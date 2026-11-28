@@ -85,4 +85,44 @@ export const MIGRATIONS = [
       `ALTER TABLE sessions ADD COLUMN device TEXT`,
     ],
   },
+  {
+    version: 4,
+    name: 'account plans and cards on file',
+    statements: [
+      // 'practice' (free, play money) or 'real' (a card is required). Set once at sign-up and never changed: converting an
+      // account would turn play dollars into real ones.
+      `ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'practice'`,
+      // The payment provider's customer id for a parent. Only ever an opaque id; card numbers never reach this database.
+      `ALTER TABLE users ADD COLUMN card_customer_id TEXT`,
+      // Only what is safe to show: the provider's payment-method id, brand, last four digits and expiry.
+      `CREATE TABLE IF NOT EXISTS payment_methods (
+         id           INTEGER PRIMARY KEY AUTOINCREMENT,
+         parent_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         provider_ref TEXT NOT NULL UNIQUE,
+         brand        TEXT NOT NULL,
+         last4        TEXT NOT NULL,
+         exp_month    INTEGER,
+         exp_year     INTEGER,
+         is_default   INTEGER NOT NULL DEFAULT 0,
+         created_at   TEXT NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS payment_methods_parent ON payment_methods(parent_id)`,
+      // One row per attempt to charge a card. It is written as 'pending' BEFORE the provider is called and carries its own
+      // idempotency key, so a crash or timeout can be settled later without ever charging (or crediting) twice.
+      `CREATE TABLE IF NOT EXISTS payments (
+         id                INTEGER PRIMARY KEY AUTOINCREMENT,
+         parent_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         payment_method_id INTEGER REFERENCES payment_methods(id) ON DELETE SET NULL,
+         card_label        TEXT NOT NULL,
+         amount_cents      INTEGER NOT NULL CHECK (amount_cents > 0),
+         status            TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'succeeded', 'failed')),
+         idem              TEXT NOT NULL UNIQUE,
+         provider_ref      TEXT,
+         failure           TEXT,
+         created_at        TEXT NOT NULL,
+         settled_at        TEXT
+       )`,
+      `CREATE INDEX IF NOT EXISTS payments_parent ON payments(parent_id, id DESC)`,
+    ],
+  },
 ];

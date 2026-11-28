@@ -3,6 +3,7 @@ import { HttpError, text, cents, oneOf, password, email, username, id, timezone,
 import { CHORE_EMOJI, REPEATS, MIN_REWARD_CENTS, MAX_REWARD_CENTS } from './lib/chores.js';
 import { INSIGHT_RANGES, activityCsv } from './lib/insights.js';
 import { KUDOS_EMOJI, MAX_RULES } from './lib/family.js';
+import { MIN_CHARGE_CENTS, MAX_CHARGE_CENTS, DAILY_CHARGE_CAP_CENTS, MAX_CARDS } from './lib/payments.js';
 import { RawResponse } from './lib/http.js';
 import { hashPassword, verifyPassword, burnPasswordCheck, createSession, destroySession, destroyUserSessions, purgeExpiredSessions, listSessions, revokeSession, deviceLabel, AttemptLimiter } from './lib/auth.js';
 
@@ -25,6 +26,9 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     avatar: u.avatar,
     color: u.color,
     timezone: u.timezone,
+    // The family's account type, and whether a real-money family still has to add its card.
+    plan: u.family_plan ?? u.plan ?? 'practice',
+    needsCard: (u.family_plan ?? u.plan) === 'real' && !(u.family_cards > 0),
   });
 
   const note = (v) => text(v, { field: 'Note', max: 140, optional: true });
@@ -52,8 +56,14 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     return { unread, pending };
   };
 
-  // ───────────── health ─────────────
+  // ───────────── health + config ─────────────
   get('/api/health', null, () => ({ ok: true }));
+
+  // Public: lets the sign-up screen know whether real-money accounts can be offered here, and what the limits are.
+  get('/api/config', null, () => ({
+    payments: bank.paymentsInfo(),
+    limits: { minChargeCents: MIN_CHARGE_CENTS, maxChargeCents: MAX_CHARGE_CENTS, dailyCapCents: DAILY_CHARGE_CAP_CENTS, maxCards: MAX_CARDS },
+  }));
 
   // ───────────── self-check ─────────────
   // Runs the same kinds of steps a sign-in does and reports which one fails, so a broken deployment can be
@@ -123,15 +133,21 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     const name = text(ctx.body.name, { field: 'Name', max: 60 });
     const mail = email(ctx.body.email);
     const pw = password(ctx.body.password, { min: 8 });
+    // Chosen once, for good: a free practice account (play money) or a real-money account (needs a card).
+    const plan = oneOf(ctx.body.plan ?? 'practice', ['practice', 'real'], { field: 'Account type' });
+    if (plan === 'real') {
+      if (!bank.paymentsInfo().available) throw new HttpError(400, 'payments_unavailable', "Real-money accounts aren't available here yet because card payments aren't set up.");
+      if (ctx.body.agree !== true) throw new HttpError(400, 'invalid', 'Please confirm that you understand how real-money accounts work.');
+    }
     const taken = new HttpError(409, 'email_taken', 'An account with that email already exists. Try logging in.');
     if (await db.get('SELECT 1 AS x FROM users WHERE email = ?', [mail])) throw taken;
     const hash = await hashPassword(pw);
     let info;
     try {
       info = await db.run(
-        `INSERT INTO users (role, name, email, password_hash, avatar, color, timezone, created_at)
-         VALUES ('parent', ?, ?, ?, '🧑', 'violet', ?, ?)`,
-        [name, mail, hash, timezone(ctx.body.timezone), clock().toISOString()],
+        `INSERT INTO users (role, name, email, password_hash, avatar, color, timezone, plan, created_at)
+         VALUES ('parent', ?, ?, ?, '🧑', 'violet', ?, ?, ?)`,
+        [name, mail, hash, timezone(ctx.body.timezone), plan, clock().toISOString()],
       );
     } catch (err) {
       // Two sign-ups for the same email can both pass the check above while hashing; the UNIQUE index catches the loser.
@@ -171,7 +187,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     }
     await Promise.all([limiters.login.reset(key), limiters.loginAccount.reset(acctKey), limiters.loginIp.release(ipKey)]);
     await startSession(ctx, user);
-    return { user: userDto(user), unread: await bank.unreadCount(user.id) };
+    return { user: userDto(await bank.getUser(user.id)), unread: await bank.unreadCount(user.id) };
   });
 
   post('/api/auth/logout', 'user', async (ctx) => {
@@ -196,6 +212,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   del('/api/me', 'parent', async (ctx) => {
     await confirmPassword(ctx, ctx.body.password);
     const { deletedKids } = await bank.deleteAccount(ctx.user.id);
+    await bank.forgetCustomer(ctx.user.card_customer_id); // tidy up at the card provider too (best effort)
     ctx.clearSession();
     return { ok: true, deletedKids };
   });
@@ -229,9 +246,43 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   // ───────────── parent: overview, funds ─────────────
   get('/api/parent/overview', 'parent', (ctx) => bank.parentOverview(ctx.user.id));
 
-  post('/api/parent/funds', 'parent', async (ctx) => ({
-    balanceCents: await bank.addFunds(ctx.user.id, positive(ctx.body.amountCents)),
-  }));
+  post('/api/parent/funds', 'parent', async (ctx) => {
+    // Free play money is only for practice accounts: handing it out to a real-money account would be handing out fake dollars as real ones.
+    if (ctx.user.family_plan === 'real') throw new HttpError(403, 'use_card', 'Real-money accounts add money with a card. Open Funding and choose "Add money".');
+    return { balanceCents: await bank.addFunds(ctx.user.id, positive(ctx.body.amountCents)) };
+  });
+
+  // ───────────── parent: cards and card top-ups (real-money accounts) ─────────────
+  // Every attempt counts, so a stolen-card "testing" script runs out of tries quickly.
+  const cardAttempt = (ctx) => reserveAll([[limiters.cards, String(ctx.user.id)], [limiters.cardsIp, ctx.ip]]);
+
+  get('/api/payments', 'parent', async (ctx) => {
+    const [cards, payments] = await Promise.all([bank.listCards(ctx.user.id), bank.paymentHistory(ctx.user.id)]);
+    return { cards, payments, ...bank.paymentsInfo() };
+  });
+  post('/api/payments/card/setup', 'parent', async (ctx) => {
+    await cardAttempt(ctx);
+    return bank.startCardSetup(ctx.user.id);
+  });
+  post('/api/payments/card/confirm', 'parent', async (ctx) => ({ card: await bank.confirmCardSetup(ctx.user.id, ctx.body.setupIntentId) }));
+  post('/api/payments/card/demo-confirm', 'parent', async (ctx) => {
+    await bank.demoCompleteSetup(ctx.user.id, ctx.body.setupIntentId, ctx.body.scenario);
+    return { ok: true };
+  });
+  post('/api/payments/cards/:id/default', 'parent', async (ctx) => {
+    await bank.makeDefaultCard(ctx.user.id, id(ctx.params.id));
+    return { ok: true };
+  });
+  del('/api/payments/cards/:id', 'parent', async (ctx) => {
+    await bank.removeCard(ctx.user.id, id(ctx.params.id));
+    return { ok: true };
+  });
+  post('/api/payments/charge', 'parent', async (ctx) => {
+    await cardAttempt(ctx);
+    const cardId = ctx.body.cardId === undefined || ctx.body.cardId === null ? null : id(ctx.body.cardId);
+    const payment = await bank.chargeCard(ctx.user.id, { amountCents: ctx.body.amountCents, cardId });
+    return { payment, balanceCents: (await bank.getUser(ctx.user.id)).balance_cents };
+  });
 
   // ───────────── parent: kids ─────────────
   post('/api/kids', 'parent', async (ctx) => {

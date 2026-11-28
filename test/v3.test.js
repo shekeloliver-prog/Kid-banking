@@ -508,7 +508,7 @@ test('the onboarding checklist notices chores and house rules', async () => {
 
 // ───────────────────────── migrations ─────────────────────────
 
-test('a version-2 database (as deployed before this update) upgrades to version 3 and keeps its data', async () => {
+test('a version-2 database (as deployed before the lessons update) upgrades to the latest version and keeps its data', async () => {
   const file = `file:${join(mkdtempSync(join(tmpdir(), 'nestly-v2-')), 'v2.db')}`;
   const legacy = createClient({ url: file });
   await legacy.executeMultiple(SCHEMA);
@@ -522,7 +522,7 @@ test('a version-2 database (as deployed before this update) upgrades to version 
   for (let round = 0; round < 2; round++) {
     const db = new Db(createClient({ url: file }));
     await db.ensureReady();
-    assert.deepEqual((await db.all('SELECT version FROM schema_migrations ORDER BY version')).map((r) => r.version), [2, 3]);
+    assert.deepEqual((await db.all('SELECT version FROM schema_migrations ORDER BY version')).map((r) => r.version), MIGRATIONS.map((m) => m.version));
     assert.equal((await db.get('SELECT device FROM sessions WHERE token_hash = ?', ['abc'])).device, null, 'old sessions survive with no device name');
     assert.equal((await db.get('SELECT COUNT(*) AS n FROM users')).n, 1);
     for (const table of ['lesson_attempts', 'kudos', 'house_rules']) assert.ok(await db.get('SELECT 1 AS x FROM sqlite_master WHERE name = ?', [table]), table);
