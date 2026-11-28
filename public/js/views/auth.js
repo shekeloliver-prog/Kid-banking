@@ -2,11 +2,17 @@ import { h, setBusy } from '../dom.js';
 import { icon, logo } from '../icons.js';
 import { api } from '../api.js';
 import { passwordField, textField } from '../ui.js';
+import { state } from '../shell.js';
+import { modeNote } from '../plan.js';
 
 /** Login / sign-up screen. Calls onAuthed({user, unread, pending}) after success. */
 export function renderAuth({ onAuthed, notice }) {
   let role = 'parent';
   let mode = 'login';
+  let plan = 'practice'; // the account type chosen at sign-up
+  let agreed = false;
+  const typed = { name: '', id: '', pw: '' }; // survives the form being redrawn (e.g. when the account type changes)
+  const realAvailable = !!state.config?.payments?.available;
   const panel = h('div', { class: 'auth-card' });
   const root = h(
     'div',
@@ -38,6 +44,32 @@ export function renderAuth({ onAuthed, notice }) {
     h('section', { class: 'auth-panel' }, panel),
   );
 
+  /** Free practice vs real money. Real money is only offered where card payments are set up; the choice can't be changed later. */
+  function planPicker() {
+    const option = (value, emoji, title, text, disabled = false) => {
+      const b = h('button', { type: 'button', class: 'plan-card', role: 'radio', 'aria-checked': String(plan === value), disabled, onClick: () => { plan = value; draw(); } },
+        h('span', { class: 'e', 'aria-hidden': 'true' }, emoji), h('b', null, title), h('span', null, text));
+      return b;
+    };
+    const real = plan === 'real';
+    return h('div', { class: 'stack-sm' },
+      h('div', { class: 'field' },
+        h('span', { class: 'label', id: 'plan-label' }, 'Choose your account type'),
+        h('div', { class: 'plan-picker', role: 'radiogroup', 'aria-labelledby': 'plan-label' },
+          option('practice', '🪙', 'Free practice', 'Play money. No card needed. The best way to try Nestly with your kids.'),
+          option('real', '💳', 'Real money', realAvailable ? 'Add real dollars with your card. A card is required.' : 'Needs card payments, which aren’t set up on this site yet.', !realAvailable)),
+        h('div', { class: 'hint' }, 'You can’t switch later. To use the other type, create a separate account.')),
+      real
+        ? h('div', { class: 'banner' }, icon('info', 20), h('div', null,
+            h('b', null, 'How real-money accounts work. '),
+            'You add your card to a secure form from our payment provider (Nestly never sees or stores your card number), then add $5–$500 at a time to your family balance. Kids’ spending is recorded in Nestly. Nestly can’t pay money out to a bank account yet, so only add what you plan to use. ',
+            modeNote(state.config)))
+        : null,
+      real
+        ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: agreed, onChange: (e) => { agreed = e.target.checked; } }), h('span', null, 'I understand how real-money accounts work.'))
+        : null);
+  }
+
   function point(ic, title, text) {
     return h('div', { class: 'auth-point' }, h('div', { class: 'ic' }, icon(ic, 20)), h('div', null, h('b', null, title), h('span', null, text)));
   }
@@ -61,13 +93,20 @@ export function renderAuth({ onAuthed, notice }) {
       autocomplete: isSignup ? 'new-password' : 'current-password',
       hint: isSignup ? 'At least 8 characters.' : undefined,
     });
-    const submit = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'submit' }, isSignup ? 'Create my account' : isParent ? 'Log in' : "Let's go!");
+    const submit = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'submit' }, isSignup ? (plan === 'real' ? 'Continue to add my card' : 'Create my account') : isParent ? 'Log in' : "Let's go!");
+    const planChoice = isSignup ? planPicker() : null;
+    for (const [field, key] of [[name, 'name'], [id, 'id'], [pw, 'pw']]) {
+      if (!field) continue;
+      field.input.value = typed[key];
+      field.input.addEventListener('input', () => (typed[key] = field.input.value));
+    }
 
     const form = h(
       'form',
       { class: 'stack', novalidate: true },
       notice && !isSignup ? h('div', { class: 'banner warn' }, icon('info', 20), h('div', null, notice)) : null,
       error,
+      planChoice,
       name?.el,
       id.el,
       pw.el,
@@ -79,8 +118,9 @@ export function renderAuth({ onAuthed, notice }) {
       setBusy(submit, true);
       try {
         const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (isSignup && plan === 'real' && !agreed) throw new Error('Please tick the box to confirm you understand how real-money accounts work.');
         const result = isSignup
-          ? await api.post('/auth/register', { name: name.input.value, email: id.input.value, password: pw.input.value, timezone: tz })
+          ? await api.post('/auth/register', { name: name.input.value, email: id.input.value, password: pw.input.value, timezone: tz, plan, agree: plan === 'real' ? agreed : undefined })
           : await api.post('/auth/login', { role, identifier: id.input.value, password: pw.input.value });
         onAuthed({ ...result, pending: 0 });
       } catch (err) {
@@ -93,12 +133,12 @@ export function renderAuth({ onAuthed, notice }) {
       'div',
       { class: 'role-tabs', role: 'tablist' },
       ['parent', 'kid'].map((r) =>
-        h('button', { type: 'button', role: 'tab', 'aria-selected': String(role === r), onClick: () => { role = r; mode = 'login'; draw(); } }, h('span', { 'aria-hidden': 'true' }, r === 'parent' ? '🧑‍💼' : '🦊'), r === 'parent' ? "I'm a parent" : "I'm a kid"),
+        h('button', { type: 'button', role: 'tab', 'aria-selected': String(role === r), onClick: () => { role = r; mode = 'login'; typed.id = ''; typed.pw = ''; draw(); } }, h('span', { 'aria-hidden': 'true' }, r === 'parent' ? '🧑‍💼' : '🦊'), r === 'parent' ? "I'm a parent" : "I'm a kid"),
       ),
     );
 
     const heading = isSignup ? 'Create your family bank' : isParent ? 'Welcome back' : 'Hi there! 👋';
-    const sub = isSignup ? 'Free to try. Add your kids in a minute.' : isParent ? 'Log in to manage your family’s money.' : 'Log in with the username and PIN your parent gave you.';
+    const sub = isSignup ? (plan === 'real' ? 'Next you’ll add a card. It takes a minute.' : 'Free to try. Add your kids in a minute.') : isParent ? 'Log in to manage your family’s money.' : 'Log in with the username and PIN your parent gave you.';
     panel.replaceChildren(
       h('div', { class: 'brand auth-mobile-brand' }),
       tabs,

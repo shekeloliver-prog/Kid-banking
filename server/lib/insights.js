@@ -96,7 +96,7 @@ export function csvCell(value, { numeric = false } = {}) {
 }
 
 const KIND_LABEL = {
-  deposit: 'Added practice funds',
+  deposit: 'Added funds',
   send: 'Sent money',
   receive: 'Received money',
   allowance_out: 'Allowance paid',

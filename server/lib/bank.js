@@ -19,6 +19,7 @@ import { createInsights } from './insights.js';
 import { createLessons } from './lessons.js';
 import { createFamily } from './family.js';
 import { createData } from './data.js';
+import { createPayments } from './payments.js';
 
 export const KID_ONLY_KINDS = ['spend', 'goal_save', 'goal_release', 'goal_purchase'];
 export const MAX_DEPOSIT_CENTS = 50_000; // $500 of practice money at a time
@@ -31,7 +32,8 @@ const CATEGORY_EMOJI = { food: '🍕', games: '🎮', toys: '🧸', books: '📚
 
 const notFound = (what = 'That') => new HttpError(404, 'not_found', `${what} wasn't found.`);
 
-export function createBank(db, clock = () => new Date()) {
+/** `payments` is the card provider (see payments.js) or null when card payments aren't set up. */
+export function createBank(db, clock = () => new Date(), { payments = null } = {}) {
   const q = (sql) => ({
     get: (...args) => db.get(sql, args),
     all: (...args) => db.all(sql, args),
@@ -70,7 +72,13 @@ export function createBank(db, clock = () => new Date()) {
     );
   }
 
-  const getUser = (id) => q('SELECT * FROM users WHERE id = ?').get(id);
+  // A user plus their FAMILY's plan and card count (a kid's plan is their parent's), so one row answers "may this person use the app yet?".
+  const getUser = (id) =>
+    q(
+      `SELECT u.*, COALESCE(p.plan, u.plan) AS family_plan,
+              (SELECT COUNT(*) FROM payment_methods m WHERE m.parent_id = COALESCE(u.parent_id, u.id)) AS family_cards
+       FROM users u LEFT JOIN users p ON p.id = u.parent_id WHERE u.id = ?`,
+    ).get(id);
 
   async function ownKid(parentId, kidId) {
     const kid = await q("SELECT * FROM users WHERE id = ? AND role = 'kid' AND parent_id = ?").get(kidId, parentId);
@@ -827,6 +835,7 @@ export function createBank(db, clock = () => new Date()) {
   core.lessons = createLessons(core);
   core.family = createFamily(core);
   core.data = createData(core);
+  core.payments = createPayments(core, payments);
   const insights = createInsights(core);
 
   /** Everything that should happen "on a schedule" (today: allowances). */
@@ -839,6 +848,7 @@ export function createBank(db, clock = () => new Date()) {
     ...core.badges,
     ...core.lessons,
     ...core.family,
+    ...core.payments,
     ...insights,
     exportFamily: core.data.exportFamily,
     deleteAccount: core.data.deleteParent,

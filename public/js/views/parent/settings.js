@@ -5,6 +5,7 @@ import { defineView } from '../../view.js';
 import { state, changePasswordDialog } from '../../shell.js';
 import { toast, textField } from '../../ui.js';
 import { rulesCard, displayCard, devicesCard, dataCard } from './account.js';
+import { isReal, modeNote } from '../../plan.js';
 
 export const settingsView = defineView({
   title: 'Settings',
@@ -39,11 +40,18 @@ export const settingsView = defineView({
     return h('div', { class: 'stack-lg', style: { maxWidth: '640px' } },
       h('header', { class: 'page-head', style: { marginBottom: '0' } }, h('div', null, h('h1', null, 'Settings'), h('p', null, user.email))),
       h('section', { class: 'card' }, h('h2', { class: 'card-title', style: { marginBottom: '16px' } }, 'Profile'), form),
+      h('section', { class: 'card' },
+        h('div', { class: 'control' },
+          h('div', null, h('b', null, 'Account type'), h('div', { class: 'desc' }, isReal(user) ? 'Real money: you add money with a card.' : 'Free practice: play money, no card.')),
+          isReal(user) ? h('a', { class: 'btn btn-sm', href: '#/funding' }, icon('card', 16), 'Cards') : null),
+        h('p', { class: 'tiny muted', style: { marginTop: '10px' } }, 'An account’s type is set when it’s created and can’t be changed. To use the other type, create a separate account.')),
       rulesCard({ rules }),
       displayCard(),
       h('section', { class: 'card' }, h('div', { class: 'control' }, h('div', null, h('b', null, 'Password'), h('div', { class: 'desc' }, 'Changing it signs you out on other devices.')), h('button', { class: 'btn btn-sm', onClick: () => changePasswordDialog(user) }, icon('key', 16), 'Change'))),
       devicesCard(),
       dataCard(user),
-      h('section', { class: 'card' }, h('h2', { class: 'card-title' }, 'About practice money'), h('p', { class: 'text-2', style: { marginTop: '8px' } }, 'Nestly is currently a practice bank: balances are play money and nothing here is connected to a real bank account or card. Linking real cards is coming later.')));
+      isReal(user)
+        ? h('section', { class: 'card' }, h('h2', { class: 'card-title' }, 'About real-money accounts'), h('p', { class: 'text-2', style: { marginTop: '8px' } }, `Money you add by card is real, but Nestly can’t pay it out to a bank account yet, so only add what you plan to use. ${modeNote(state.config)}`.trim()))
+        : h('section', { class: 'card' }, h('h2', { class: 'card-title' }, 'About practice money'), h('p', { class: 'text-2', style: { marginTop: '8px' } }, 'This is a free practice account: balances are play money and nothing here is connected to a real bank account or card. Want real money? Create a separate real-money account.')));
   },
 });

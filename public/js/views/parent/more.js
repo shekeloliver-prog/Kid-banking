@@ -5,7 +5,7 @@ import { defineView } from '../../view.js';
 const ITEMS = [
   ['#/activity', 'list', 'Activity', 'Every dollar in and out'],
   ['#/insights', 'trend', 'Insights', 'Spending, saving and earning'],
-  ['#/funding', 'wallet', 'Funding', 'Add funds · cards coming soon'],
+  ['#/funding', 'wallet', 'Funding', 'Add money and manage cards'],
   ['#/settings', 'sliders', 'Settings', 'House rules, devices, your data'],
 ];
 

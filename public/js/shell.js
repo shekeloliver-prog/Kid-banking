@@ -4,8 +4,9 @@ import { api } from './api.js';
 import { avatar, toast, formModal, passwordField, identityPicker } from './ui.js';
 import { timeAgo } from './format.js';
 import { getTheme, setTheme, THEMES } from './theme.js';
+import { modeNote } from './plan.js';
 
-export const state = { user: null, unread: 0, pending: 0, listeners: new Set() };
+export const state = { user: null, unread: 0, pending: 0, config: null, listeners: new Set() };
 export const onState = (fn) => {
   state.listeners.add(fn);
   return () => state.listeners.delete(fn);
@@ -213,7 +214,7 @@ export function buildParentShell(user, onLogout) {
       h(
         'div',
         { class: 'side-foot' },
-        h('div', { class: 'practice-note' }, '🪙 Practice money. Nothing here moves real dollars — it’s a safe place to learn.'),
+        h('div', { class: 'practice-note' }, user.plan === 'real' ? `💳 Real-money account. ${modeNote(state.config) || 'Your card is charged for top-ups.'}` : '🪙 Practice money. Nothing here moves real dollars — it’s a safe place to learn.'),
         h('div', { class: 'usercard' }, avatar({ avatar: user.name.trim()[0]?.toUpperCase() ?? '?', color: 'violet' }, 'sm'), h('div', { class: 'who ellipsis' }, h('b', { class: 'ellipsis' }, user.name), h('span', { class: 'ellipsis' }, 'Parent')), h('button', { class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': 'Log out', title: 'Log out', onClick: onLogout }, icon('logout', 18))),
       ),
     ),

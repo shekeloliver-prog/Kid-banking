@@ -2,6 +2,7 @@ import { h } from './dom.js';
 import { api } from './api.js';
 import { state, setCounts, buildParentShell, buildKidShell, clearStateListeners } from './shell.js';
 import { renderAuth } from './views/auth.js';
+import { renderCardGate } from './views/card-gate.js';
 import { toast } from './ui.js';
 import { applyTheme } from './theme.js';
 import { parentRoutes } from './views/parent/index.js';
@@ -40,7 +41,29 @@ function navigate() {
   location.replace('#/');
 }
 
+/** A real-money family with no card yet sees only the card screen (a kid sees "ask your parent"). */
+function mountCardGate({ user }) {
+  stopPolling();
+  current = null;
+  state.user = user;
+  clearStateListeners();
+  app.replaceChildren(
+    renderCardGate({
+      user,
+      onLogout: logout,
+      onReady: async () => {
+        try {
+          mountApp({ ...(await api.get('/me')), pending: 0 });
+        } catch (err) {
+          toast(err.message, { tone: 'error' });
+        }
+      },
+    }),
+  );
+}
+
 function mountApp({ user, unread, pending }) {
+  if (user.needsCard) return mountCardGate({ user });
   state.user = user;
   clearStateListeners(); // only the shell we're about to build should hear about changes
   setCounts({ unread, pending });
@@ -80,9 +103,9 @@ async function poll() {
       const { items } = await api.get('/notifications');
       const latest = items.find((n) => !n.read);
       if (latest) toast(latest.title, { emoji: latest.icon });
-      // Don't reload the page under someone who has a dialog open, active filters, or is typing in a box.
+      // Don't reload the page under someone who has a dialog open, active filters or a half-filled card form, or is typing in a box.
       const typing = document.activeElement?.matches?.('input, textarea, select') ?? false;
-      if (current?.view?.autoRefresh && !typing && !document.querySelector('dialog[open], [data-filtered="true"]')) current.view.refresh({ silent: true });
+      if (current?.view?.autoRefresh && !typing && !document.querySelector('dialog[open], [data-keep="true"]')) current.view.refresh({ silent: true });
     }
   } catch {
     /* offline – try again next tick */
@@ -142,7 +165,9 @@ function showSetupProblem(err) {
 
 (async function boot() {
   try {
-    const session = await api.get('/session');
+    // The config only decides what the sign-up screen offers, so a hiccup there must not stop the app from starting.
+    const [session, config] = await Promise.all([api.get('/session'), api.get('/config').catch(() => null)]);
+    state.config = config ?? { payments: { available: false } };
     if (session.user) mountApp(session);
     else showAuth(takeNotice());
   } catch (err) {

@@ -62,6 +62,8 @@ export function createData(core) {
       await purgeKids(kids);
       await q('DELETE FROM chore_claims WHERE chore_id IN (SELECT id FROM chores WHERE parent_id = ?)').run(parentId);
       for (const [table, column] of [
+        ['payments', 'parent_id'], // before payment_methods: payments point at cards
+        ['payment_methods', 'parent_id'],
         ['chores', 'parent_id'],
         ['kudos', 'parent_id'],
         ['house_rules', 'parent_id'],
@@ -85,8 +87,10 @@ export function createData(core) {
     const marks = ids.map(() => '?').join(',');
     const names = new Map([[parent.id, parent.name], ...kidRows.map((k) => [k.id, k.name])]);
 
-    const [rules, txRows] = await Promise.all([
+    const [rules, cards, payments, txRows] = await Promise.all([
       q('SELECT text FROM house_rules WHERE parent_id = ? ORDER BY position, id').all(parentId),
+      q('SELECT brand, last4, exp_month, exp_year, is_default, created_at FROM payment_methods WHERE parent_id = ? ORDER BY id').all(parentId),
+      q('SELECT card_label, amount_cents, status, failure, created_at FROM payments WHERE parent_id = ? ORDER BY id').all(parentId),
       q(`SELECT * FROM transactions WHERE user_id IN (${marks}) ORDER BY id DESC LIMIT ?`).all(...ids, EXPORT_TX_LIMIT + 1),
     ]);
     const truncated = txRows.length > EXPORT_TX_LIMIT;
@@ -137,9 +141,12 @@ export function createData(core) {
 
     return {
       app: 'Nestly',
-      note: 'Practice money only. Amounts are in cents.',
+      note: parent.plan === 'real' ? 'Amounts are in US cents.' : 'Practice money only. Amounts are in cents.',
       exportedAt: nowIso(),
-      parent: { name: parent.name, email: parent.email, timezone: parent.timezone, createdAt: parent.created_at, balanceCents: parent.balance_cents },
+      parent: { name: parent.name, email: parent.email, timezone: parent.timezone, createdAt: parent.created_at, balanceCents: parent.balance_cents, plan: parent.plan },
+      // Only what is safe to show on a statement. Full card numbers are never stored here.
+      cards: cards.map((c) => ({ brand: c.brand, last4: c.last4, expMonth: c.exp_month, expYear: c.exp_year, isDefault: !!c.is_default, addedAt: c.created_at })),
+      cardPayments: payments.map((p) => ({ card: p.card_label, amountCents: p.amount_cents, status: p.status, failure: p.failure, at: p.created_at })),
       houseRules: rules.map((r) => r.text),
       kids,
       transactions: txRows.slice(0, EXPORT_TX_LIMIT).map((t) => ({

@@ -2,11 +2,15 @@ import { h, setBusy } from '../../dom.js';
 import { icon } from '../../icons.js';
 import { api } from '../../api.js';
 import { avatar, pill, meter, formModal, confirmModal, moneyField, textField, passwordField, pickerGrid, toast, banner } from '../../ui.js';
+import { state } from '../../shell.js';
+import { isReal, modeNote, cardLabel } from '../../plan.js';
 import { money, moneyCompact, describeAllowance, timeAgo, AVATARS, COLORS, formatDay, CHORE_EMOJI, REPEAT_LABEL, KUDOS_EMOJI, CHEER_IDEAS } from '../../format.js';
 
 // ───────────────────────── dialogs ─────────────────────────
 
+/** Adds money. Real-money accounts pay by card; practice accounts get free play money. */
 export function addFundsDialog({ balanceCents, onDone }) {
+  if (isReal(state.user)) return cardTopUpDialog({ balanceCents, onDone });
   const amount = moneyField({ label: 'How much practice money?', quick: [1000, 2500, 5000, 10000] });
   formModal({
     title: 'Add practice funds',
@@ -357,6 +361,48 @@ export function cheerDialog(kid, onDone) {
     onSubmit: async () => {
       await api.post(`/kids/${kid.id}/cheers`, { emoji, message: message.input.value });
       toast(`${kid.name} will see your cheer`, { emoji });
+      onDone?.();
+    },
+  });
+}
+
+// ───────────────────────── cards (real-money accounts) ─────────────────────────
+
+/** Charge a saved card and credit the balance. Loads the card list first, so it can offer a choice. */
+export async function cardTopUpDialog({ balanceCents, onDone }) {
+  let cards;
+  let limits;
+  try {
+    const [pay, cfg] = await Promise.all([api.get('/payments'), api.get('/config')]);
+    cards = pay.cards;
+    limits = cfg.limits;
+  } catch (err) {
+    return toast(err.message, { tone: 'error' });
+  }
+  if (!cards.length) {
+    toast('Add a card first', { emoji: '💳' });
+    location.hash = '#/funding?add=1'; // the card form lives on the Funding page, not in a dialog (see funding.js)
+    return;
+  }
+
+  const amount = moneyField({ label: 'How much do you want to add?', quick: [1000, 2500, 5000, 10000] });
+  let cardId = (cards.find((c) => c.isDefault) ?? cards[0]).id;
+  const picker = cards.length > 1
+    ? h('div', { class: 'field' }, h('label', { for: 'topup-card' }, 'Pay with'), h('select', { class: 'select', id: 'topup-card', onChange: (e) => { cardId = Number(e.target.value); } }, cards.map((c) => h('option', { value: c.id, selected: c.id === cardId }, cardLabel(c)))))
+    : h('p', { class: 'small muted' }, `Charged to ${cardLabel(cards[0])}.`);
+  const note = modeNote(state.config);
+  formModal({
+    title: 'Add money',
+    subtitle: `Current balance ${money(balanceCents)}`,
+    fields: [amount.el, picker, h('p', { class: 'tiny muted' }, `From ${money(limits.minChargeCents)} to ${money(limits.maxChargeCents)} at a time, up to ${money(limits.dailyCapCents)} every 24 hours.`), note ? banner('', 'info', note) : null],
+    submitLabel: 'Add money',
+    onSubmit: async () => {
+      const cents = amount.getCents();
+      if (!(cents >= limits.minChargeCents)) throw new Error(`The smallest top-up is ${money(limits.minChargeCents)}.`);
+      if (cents > limits.maxChargeCents) throw new Error(`You can add up to ${money(limits.maxChargeCents)} at a time.`);
+      const r = await api.post('/payments/charge', { amountCents: cents, cardId });
+      if (r.payment.status === 'pending') toast('Your payment is still being confirmed. It will show up on the Funding page when it’s done.', { emoji: '⏳' });
+      else toast(`Added ${money(cents)}`, { emoji: '💳' });
       onDone?.();
     },
   });

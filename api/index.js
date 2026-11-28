@@ -4,6 +4,7 @@
 import { createApp } from '../server/app.js';
 import { databaseFromEnv, trustProxyFromEnv } from '../server/config.js';
 import { restoreApiUrl } from '../server/lib/http.js';
+import { paymentsFromEnv } from '../server/lib/payments.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +19,7 @@ const app = dbConfig
       trustProxy: trustProxyFromEnv(process.env) || 1, // Vercel always sits in front of the function
       cronSecret: process.env.CRON_SECRET,
       lazyAllowances: true,
+      payments: paymentsFromEnv(process.env),
     })
   : null;
 

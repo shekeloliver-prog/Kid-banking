@@ -3,21 +3,24 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { openDb } from './lib/db.js';
 import { createBank } from './lib/bank.js';
-import { Router, RawResponse, readJson, sendJson, parseCookies, serveStatic, SECURITY_HEADERS } from './lib/http.js';
+import { Router, RawResponse, readJson, sendJson, parseCookies, serveStatic, securityHeaders } from './lib/http.js';
 import { HttpError } from './lib/util.js';
 import { AttemptLimiter, lookupSession, purgeExpiredSessions, ipKey, SESSION_COOKIE, SESSION_TTL_MS } from './lib/auth.js';
 import { registerRoutes } from './routes.js';
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+// What a real-money account may still reach before it has a card: signing in/out, its own profile, and adding the card.
+const CARD_NOT_NEEDED = /^\/api\/(me|session|config|health|diagnose|notifications|export\.json|auth\/|payments(\/|$)|cron\/)/;
 
 /**
  * Builds the whole app (database, banking engine, HTTP server) without listening,
  * so tests can drive it on a random port with a fake clock.
  */
-export function createApp({ dbUrl, authToken, clock = () => new Date(), trustProxy = false, cronSecret, lazyAllowances = false } = {}) {
+export function createApp({ dbUrl, authToken, clock = () => new Date(), trustProxy = false, cronSecret, lazyAllowances = false, payments = null } = {}) {
   const db = openDb({ url: dbUrl, authToken });
-  const bank = createBank(db, clock);
+  const bank = createBank(db, clock, { payments });
+  const headers = securityHeaders({ stripe: payments?.name === 'stripe' });
   const router = new Router();
   const limiters = {
     login: new AttemptLimiter(db, { name: 'login', max: 5, lockMs: 5 * 60 * 1000 }),
@@ -26,6 +29,9 @@ export function createApp({ dbUrl, authToken, clock = () => new Date(), trustPro
     loginAccount: new AttemptLimiter(db, { name: 'login-acct', max: 10, lockMs: 10 * 60 * 1000 }),
     register: new AttemptLimiter(db, { name: 'register', max: 15, lockMs: 60 * 60 * 1000 }),
     confirm: new AttemptLimiter(db, { name: 'confirm', max: 5, lockMs: 5 * 60 * 1000 }),
+    // Card setups and charges: tight, because the classic abuse of a card form is trying stolen numbers.
+    cards: new AttemptLimiter(db, { name: 'cards', max: 12, lockMs: 60 * 60 * 1000 }),
+    cardsIp: new AttemptLimiter(db, { name: 'cards-ip', max: 40, lockMs: 60 * 60 * 1000 }),
   };
   registerRoutes(router, { db, bank, limiters, clock, cronSecret, dbScheme: String(dbUrl).split(':')[0] });
 
@@ -99,6 +105,10 @@ export function createApp({ dbUrl, authToken, clock = () => new Date(), trustPro
       if (!user) throw new HttpError(401, 'unauthenticated', 'Please log in.');
       if (need !== 'user' && user.role !== need) throw new HttpError(403, 'forbidden', "You don't have access to that.");
     }
+    // A real-money family can't use the app until a card is on file (the parent adds it; kids wait for them).
+    if (user && user.family_plan === 'real' && !user.family_cards && !CARD_NOT_NEEDED.test(url.pathname)) {
+      throw new HttpError(402, 'card_required', user.role === 'parent' ? 'Add a card to finish setting up your real-money account.' : 'Your parent needs to finish setting up the account first.');
+    }
 
     const secure = isSecure(req) ? '; Secure' : '';
     const ctx = {
@@ -130,7 +140,7 @@ export function createApp({ dbUrl, authToken, clock = () => new Date(), trustPro
   }
 
   async function handle(req, res) {
-    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+    for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
     if (isSecure(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -181,5 +191,5 @@ export function createApp({ dbUrl, authToken, clock = () => new Date(), trustPro
     await db.close();
   }
 
-  return { handle, server, db, bank, limiters, startJobs, close };
+  return { handle, server, db, bank, limiters, startJobs, close, payments };
 }

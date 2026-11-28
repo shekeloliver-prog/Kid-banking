@@ -38,13 +38,13 @@ export class Client {
 }
 
 /** A running app on a fresh database file with a controllable clock, plus the usual account helpers. */
-export async function makeHarness({ dbUrl } = {}) {
+export async function makeHarness({ dbUrl, payments } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'nestly-feat-'));
   const url = dbUrl ?? `file:${join(dir, 'db.sqlite')}`;
   const START = new Date('2026-10-11T12:00:00Z'); // a Sunday
   let now = START;
   const clock = () => now;
-  const app = createApp({ dbUrl: url, clock });
+  const app = createApp({ dbUrl: url, clock, payments });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   let seq = 0;
@@ -59,10 +59,10 @@ export async function makeHarness({ dbUrl } = {}) {
     reset: () => (now = START),
     client: () => new Client(base),
     close: () => app.close(),
-    async newParent(name = 'Sam') {
+    async newParent(name = 'Sam', extra = {}) {
       const c = new Client(base);
       const email = `p${++seq}-${Math.random().toString(36).slice(2)}@example.com`;
-      const r = await c.post('/api/auth/register', { name, email, password: 'correct-horse-battery', timezone: 'UTC' });
+      const r = await c.post('/api/auth/register', { name, email, password: 'correct-horse-battery', timezone: 'UTC', ...extra });
       assert.equal(r.status, 200, JSON.stringify(r.body));
       return { c, user: r.body.user, role: 'parent', identifier: email, password: 'correct-horse-battery' };
     },
