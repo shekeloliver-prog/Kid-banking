@@ -5,6 +5,7 @@ import { createApp } from '../server/app.js';
 import { databaseFromEnv, trustProxyFromEnv } from '../server/config.js';
 import { restoreApiUrl } from '../server/lib/http.js';
 import { paymentsFromEnv } from '../server/lib/payments.js';
+import { dataKeyFromEnv } from '../server/lib/security.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +21,7 @@ const app = dbConfig
       cronSecret: process.env.CRON_SECRET,
       lazyAllowances: true,
       payments: paymentsFromEnv(process.env),
+      dataKey: dataKeyFromEnv(process.env),
     })
   : null;
 

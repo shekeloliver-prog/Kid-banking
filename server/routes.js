@@ -48,6 +48,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
 
   async function startSession(ctx, user) {
     const { token, expires } = await createSession(db, user.id, clock(), deviceLabel(ctx.req.headers['user-agent']));
+    await db.run('UPDATE users SET last_login_at = ? WHERE id = ?', [clock().toISOString(), user.id]);
     ctx.setSession(token, expires);
   }
 
@@ -186,8 +187,27 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
       throw new HttpError(401, 'bad_credentials', role === 'parent' ? 'Incorrect email or password.' : 'Incorrect username or PIN.');
     }
     await Promise.all([limiters.login.reset(key), limiters.loginAccount.reset(acctKey), limiters.loginIp.release(ipKey)]);
+    // A parent with two-factor sign-in gets a short-lived ticket instead of a session; a correct code completes the login.
+    if (role === 'parent' && (await bank.twoFactorEnabled(user.id))) return { needsTwoFactor: true, ticket: await bank.issueLoginTicket(user.id) };
+    // The PIN was right, so it's safe to say why a kid can't come in.
+    if (role === 'kid' && user.login_locked) throw new HttpError(403, 'login_locked', 'Your login is paused. Ask your parent.');
     await startSession(ctx, user);
     return { user: userDto(await bank.getUser(user.id)), unread: await bank.unreadCount(user.id) };
+  });
+
+  // Second step of a two-factor login. Every try is counted BEFORE it is checked (per address, per ticket, per account).
+  post('/api/auth/2fa', null, async (ctx) => {
+    const code = ctx.body.code;
+    if (typeof code !== 'string' || !code.trim() || code.length > 40) throw new HttpError(400, 'invalid', 'Enter the code from your authenticator app.');
+    await limiters.twoFactorIp.reserve(ctx.ip);
+    const userId = await bank.spendTicketTry(ctx.body.ticket);
+    if (!userId) throw new HttpError(401, 'ticket_expired', 'That sign-in timed out. Please log in again.');
+    await limiters.twoFactorUser.reserve(String(userId));
+    if (!(await bank.checkSecondFactor(userId, code))) throw new HttpError(401, 'bad_code', "That code isn't right.");
+    await Promise.all([bank.finishTicket(ctx.body.ticket), limiters.twoFactorUser.reset(String(userId)), limiters.twoFactorIp.release(ctx.ip)]);
+    const user = await bank.getUser(userId);
+    await startSession(ctx, user);
+    return { user: userDto(user), unread: await bank.unreadCount(userId) };
   });
 
   post('/api/auth/logout', 'user', async (ctx) => {
@@ -233,6 +253,49 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   });
   post('/api/auth/sessions/revoke-others', 'user', async (ctx) => {
     await destroyUserSessions(db, ctx.user.id, ctx.token);
+    return { ok: true };
+  });
+
+  // ───────────── parent: account safety ─────────────
+  get('/api/security', 'parent', async (ctx) => ({ twoFactor: await bank.twoFactorStatus(ctx.user.id), kids: await bank.kidLogins(ctx.user.id) }));
+
+  post('/api/security/2fa/setup', 'parent', async (ctx) => {
+    await confirmPassword(ctx, ctx.body.password);
+    return bank.beginTwoFactorSetup(ctx.user.id);
+  });
+  post('/api/security/2fa/enable', 'parent', async (ctx) => {
+    const key = String(ctx.user.id);
+    await limiters.twoFactorUser.reserve(key);
+    const recoveryCodes = await bank.enableTwoFactor(ctx.user.id, ctx.body.code);
+    await limiters.twoFactorUser.reset(key);
+    await destroyUserSessions(db, ctx.user.id, ctx.token); // everywhere else has to sign in again, with a code
+    return { recoveryCodes };
+  });
+  /** Password AND a current code (or recovery code): turning protection off or re-issuing recovery codes needs both. */
+  const proveItIsYou = async (ctx) => {
+    await confirmPassword(ctx, ctx.body.password);
+    const key = String(ctx.user.id);
+    await limiters.twoFactorUser.reserve(key);
+    if (!(await bank.checkSecondFactor(ctx.user.id, ctx.body.code))) throw new HttpError(400, 'bad_code', "That code isn't right.");
+    await limiters.twoFactorUser.reset(key);
+  };
+  post('/api/security/2fa/disable', 'parent', async (ctx) => {
+    await proveItIsYou(ctx);
+    await bank.disableTwoFactor(ctx.user.id);
+    return { ok: true };
+  });
+  post('/api/security/2fa/recovery', 'parent', async (ctx) => {
+    await proveItIsYou(ctx);
+    return { recoveryCodes: await bank.regenerateRecoveryCodes(ctx.user.id) };
+  });
+
+  post('/api/kids/:id/login-lock', 'parent', async (ctx) => {
+    if (typeof ctx.body.locked !== 'boolean') throw new HttpError(400, 'invalid', 'Locked must be true or false.');
+    await bank.setLoginLocked(ctx.user.id, id(ctx.params.id), ctx.body.locked);
+    return { ok: true };
+  });
+  post('/api/kids/:id/sign-out', 'parent', async (ctx) => {
+    await bank.signKidOut(ctx.user.id, id(ctx.params.id));
     return { ok: true };
   });
 

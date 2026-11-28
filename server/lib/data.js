@@ -79,7 +79,7 @@ export function createData(core) {
       ]) {
         await q(`DELETE FROM ${table} WHERE ${column} = ?`).run(parentId);
       }
-      if (parent) await forgetAttempts([{ role: 'parent', who: parent.email }, { exact: `confirm:${parentId}` }]);
+      if (parent) await forgetAttempts([{ role: 'parent', who: parent.email }, { exact: `confirm:${parentId}` }, { exact: `2fa:${parentId}` }]);
       await q("DELETE FROM users WHERE id = ? AND role = 'parent'").run(parentId);
       return { deletedKids: kids.length };
     });

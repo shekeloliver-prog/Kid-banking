@@ -145,6 +145,7 @@ export async function destroyUserSessions(db, userId, exceptToken) {
 
 export async function purgeExpiredSessions(db, now = new Date()) {
   await db.run('DELETE FROM sessions WHERE expires_at <= ?', [now.toISOString()]);
+  await db.run('DELETE FROM login_tickets WHERE expires_at <= ?', [now.toISOString()]);
   // Rate-limit rows are tiny but would otherwise pile up forever.
   await db.run('DELETE FROM rate_limits WHERE locked_until < ? AND updated_at < ?', [now.getTime(), now.getTime() - 24 * 60 * 60 * 1000]);
 }
