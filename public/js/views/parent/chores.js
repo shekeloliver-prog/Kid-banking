@@ -13,9 +13,9 @@ export const choresView = defineView({
     const [data, overview] = await Promise.all([api.get('/chores'), api.get('/parent/overview')]);
     return { ...data, kids: overview.kids };
   },
-  render: ({ chores, claims, recent, kids }, { refresh }) => {
+  render: ({ chores, claims, recent, kids, today }, { refresh }) => {
     const soft = () => refresh({ silent: true });
-    const add = (kidId) => (kids.length ? choreDialog({ kids, kidId, onDone: soft }) : (location.hash = '#/kids'));
+    const add = (kidId) => (kids.length ? choreDialog({ kids, kidId, today, onDone: soft }) : (location.hash = '#/kids'));
     const remove = (c) =>
       confirmModal({
         title: `Remove “${c.title}”?`,
@@ -62,7 +62,7 @@ export const choresView = defineView({
                               'div',
                               { class: 'chore-actions' },
                               h('div', { class: 'reward', style: { marginRight: '4px' } }, money(c.rewardCents)),
-                              h('button', { class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': `Edit ${c.title}`, onClick: () => choreDialog({ kids, chore: c, onDone: soft }) }, icon('edit', 17)),
+                              h('button', { class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': `Edit ${c.title}`, onClick: () => choreDialog({ kids, chore: c, today, onDone: soft }) }, icon('edit', 17)),
                               h('button', { class: 'btn btn-ghost btn-icon btn-sm', 'aria-label': `Remove ${c.title}`, onClick: () => remove(c) }, icon('trash', 17)),
                             ),
                           ),

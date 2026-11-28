@@ -179,6 +179,7 @@ export function createChores(core) {
     ]);
     const pendingByChore = new Map(claims.map((c) => [c.choreId, c.id]));
     return {
+      today, // the family's calendar day, so the due-date picker offers the right earliest date
       chores: rows.map((c) => ({
         ...choreDto(c, today),
         kid: { id: c.kid_id, name: c.kid_name, avatar: c.kid_avatar, color: c.kid_color },

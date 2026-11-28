@@ -45,7 +45,10 @@ function recoveryCodesStep(codes, { onDone }) {
   const done = h('button', { class: 'btn btn-primary', type: 'button', disabled: true, onClick: onDone }, 'Done');
   saved.addEventListener('change', () => (done.disabled = !saved.checked));
   const copy = h('button', { class: 'btn btn-sm', type: 'button' }, 'Copy');
-  copy.addEventListener('click', async () => toast((await copyText(text)) ? 'Copied' : 'Couldn’t copy. Select the codes and copy them by hand.', { tone: 'success' }));
+  copy.addEventListener('click', async () => {
+    if (await copyText(text)) toast('Copied');
+    else toast('Couldn’t copy. Select the codes and copy them by hand.', { tone: 'error' });
+  });
   const download = h('button', { class: 'btn btn-sm', type: 'button', onClick: () => {
     const url = URL.createObjectURL(new Blob([`Nestly recovery codes\nEach one works once.\n\n${text}\n`], { type: 'text/plain' }));
     const a = Object.assign(document.createElement('a'), { href: url, download: 'nestly-recovery-codes.txt' });
@@ -64,12 +67,19 @@ function recoveryCodesStep(codes, { onDone }) {
 
 // ───────────────────────── turning it on ─────────────────────────
 
+/** Puts a step into a dialog and moves focus to its first field. */
+function showStep(modal, node) {
+  modal.bodyEl.replaceChildren(node);
+  node.querySelector?.('input:not([type=checkbox]), button')?.focus();
+}
+
 function setupFlow(onDone) {
-  const modal = openModal({ title: 'Turn on two-factor sign-in', subtitle: 'A code from an authenticator app will be needed to log in.', body: h('div') });
-  const show = (node) => modal.bodyEl.replaceChildren(node);
+  // The page refreshes whenever the dialog closes, however it closes, so what it shows always matches the server.
+  const modal = openModal({ title: 'Turn on two-factor sign-in', subtitle: 'A code from an authenticator app will be needed to log in.', body: h('div'), onClose: onDone });
+  const show = (node) => showStep(modal, node);
   const finish = () => {
+    modal.lock(false);
     modal.close();
-    onDone();
   };
 
   const pw = passwordField({ label: 'Your password', autofocus: true });
@@ -95,6 +105,7 @@ function setupFlow(onDone) {
         onSubmit: async () => {
           const { recoveryCodes } = await api.post('/security/2fa/enable', { code: code.input.value });
           toast('Two-factor sign-in is on', { emoji: '🔐' });
+          modal.lock(); // the codes can't be shown again: only "Done" closes this step
           show(recoveryCodesStep(recoveryCodes, { onDone: finish }));
         },
       }),
@@ -105,12 +116,12 @@ function setupFlow(onDone) {
 
 // ───────────────────────── turning it off / new recovery codes ─────────────────────────
 
-function proveDialog({ title, subtitle, submitLabel, tone, run }) {
+function proveDialog({ title, subtitle, submitLabel, tone, run, onClose }) {
   const pw = passwordField({ label: 'Your password', autofocus: true });
   const code = codeField('Code from your app, or a recovery code');
   code.input.setAttribute('autocomplete', 'one-time-code');
-  const modal = openModal({ title, subtitle, body: h('div') });
-  modal.bodyEl.replaceChildren(stepForm({ fields: [pw.el, code.el], submitLabel, tone, onSubmit: () => run({ password: pw.input.value, code: code.input.value }, modal) }));
+  const modal = openModal({ title, subtitle, body: h('div'), onClose });
+  showStep(modal, stepForm({ fields: [pw.el, code.el], submitLabel, tone, onSubmit: () => run({ password: pw.input.value, code: code.input.value }, modal) }));
 }
 
 // ───────────────────────── the page ─────────────────────────
@@ -131,9 +142,11 @@ function twoFactorCard(tf, refresh) {
               title: 'Make new recovery codes',
               subtitle: 'The old ones stop working.',
               submitLabel: 'Make new codes',
+              onClose: () => refresh({ silent: true }),
               run: async (body, modal) => {
                 const { recoveryCodes } = await api.post('/security/2fa/recovery', body);
-                modal.bodyEl.replaceChildren(recoveryCodesStep(recoveryCodes, { onDone: () => { modal.close(); refresh({ silent: true }); } }));
+                modal.lock(); // the old codes are already gone: make sure these get seen
+                showStep(modal, recoveryCodesStep(recoveryCodes, { onDone: () => { modal.lock(false); modal.close(); } }));
               },
             }) }, icon('key', 15), 'New recovery codes'),
             h('button', { class: 'btn btn-sm btn-danger-soft', onClick: () => proveDialog({
@@ -141,11 +154,11 @@ function twoFactorCard(tf, refresh) {
               subtitle: 'Your account will be protected by your password alone.',
               submitLabel: 'Turn off',
               tone: 'danger',
+              onClose: () => refresh({ silent: true }),
               run: async (body, modal) => {
                 await api.post('/security/2fa/disable', body);
                 toast('Two-factor sign-in is off');
                 modal.close();
-                refresh({ silent: true });
               },
             }) }, 'Turn off'),
           ]

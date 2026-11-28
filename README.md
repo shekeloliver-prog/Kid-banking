@@ -147,7 +147,7 @@ allowance, not a backlog.
 | `DB_PATH` | `data/nestly.db` | Local SQLite file (ignored when `TURSO_DATABASE_URL` is set) |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | _unset_ | Use a hosted Turso database instead of a local file |
 | `CRON_SECRET` | _unset_ | Enables `/api/cron/allowances` (called daily by Vercel Cron) |
-| `DATA_KEY` | _unset_ | 32 random bytes as base64 (`openssl rand -base64 32`). When set, two-factor secrets are encrypted in the database (AES-256-GCM). A malformed value stops the server on purpose. If you set it, keep it: without the key those secrets can't be read |
+| `DATA_KEY` | _unset_ | 32 random bytes as base64 (`openssl rand -base64 32`). When set, two-factor secrets are encrypted in the database (AES-256-GCM). A malformed value stops the server on purpose. If you set it, keep it: without the key those secrets can't be read, and changing it means parents sign in with a recovery code and turn two-factor back on |
 | `PAYMENTS_PROVIDER` | _unset_ | `demo` offers pretend cards so real-money accounts can be tried without Stripe |
 | `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` | _unset_ | Stripe keys that turn on real-money accounts (`sk_test_`/`pk_test_` for test mode) |
 | `ALLOW_LIVE_PAYMENTS` | _unset_ | Must be `yes` for live (`sk_live_`) Stripe keys to be used. Read *Real-money accounts and cards* first |

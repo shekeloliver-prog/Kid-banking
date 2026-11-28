@@ -88,8 +88,18 @@ export function openModal({ title, subtitle, body, footer, container, onClose })
       main,
     ),
   );
+  // A locked dialog can only be closed by its own buttons (used when something must not be dismissed by accident).
+  const xButton = dlg.querySelector('.x');
+  const lock = (on = true) => {
+    if (on) dlg.dataset.locked = '1';
+    else delete dlg.dataset.locked;
+    xButton.hidden = on;
+  };
+  dlg.addEventListener('cancel', (e) => {
+    if (dlg.dataset.locked) e.preventDefault(); // Esc
+  });
   dlg.addEventListener('click', (e) => {
-    if (e.target === dlg) close();
+    if (e.target === dlg && !dlg.dataset.locked) close();
   });
   dlg.addEventListener('close', () => {
     dlg.remove();
@@ -99,7 +109,7 @@ export function openModal({ title, subtitle, body, footer, container, onClose })
   dlg.showModal();
   const first = dlg.querySelector('[data-autofocus]') ?? dlg.querySelector('input:not([type=hidden]), select, textarea');
   if (first) first.focus();
-  return { el: dlg, close, bodyEl };
+  return { el: dlg, close, bodyEl, lock };
 }
 
 /**

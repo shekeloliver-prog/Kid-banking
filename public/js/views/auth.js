@@ -50,7 +50,7 @@ export function renderAuth({ onAuthed, notice }) {
     const code = textField({
       label: recovery ? 'Recovery code' : 'Authenticator code',
       hint: recovery ? 'One of the codes you saved when you turned on two-factor. Each works once.' : 'The 6 digits your authenticator app shows right now.',
-      placeholder: recovery ? 'ABCDE-FGHIJ' : '123 456',
+      placeholder: recovery ? 'ABCD-EFGH-IJKL-MNOP' : '123 456',
       autocomplete: 'one-time-code',
       inputmode: recovery ? 'text' : 'numeric',
       maxlength: 24,
@@ -67,13 +67,19 @@ export function renderAuth({ onAuthed, notice }) {
         const result = await api.post('/auth/2fa', { ticket, code: code.input.value });
         onAuthed({ ...result, pending: 0 });
       } catch (err) {
-        if (err.code === 'ticket_expired') return draw(); // timed out or out of tries: back to the password step
+        if (err.code === 'ticket_expired') {
+          // Timed out or out of tries: back to the password step, with the reason, and without the password still filled in.
+          typed.pw = '';
+          notice = err.message;
+          return draw();
+        }
         error.replaceChildren(icon('info', 18), h('span', null, err.message));
         error.hidden = false;
         setBusy(submit, false);
         code.input.select();
       }
     });
+    queueMicrotask(() => code.input.focus());
     panel.replaceChildren(
       h('div', { class: 'brand auth-mobile-brand' }),
       h('h2', null, 'Two-step check'),

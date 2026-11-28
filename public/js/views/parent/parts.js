@@ -287,10 +287,12 @@ function kidMultiPicker(kids, selected, onChange) {
     });
     return b;
   });
-  return h('div', { class: 'field' }, h('span', { class: 'label' }, 'Who is it for?'), h('div', { class: 'picker-kids' }, buttons), kids.length > 1 ? h('div', { class: 'hint' }, 'Pick one or more kids. Each gets their own copy.') : null);
+  const el = h('div', { class: 'field' }, h('span', { class: 'label' }, 'Who is it for?'), h('div', { class: 'picker-kids' }, buttons), kids.length > 1 ? h('div', { class: 'hint' }, 'Pick one or more kids. Each gets their own copy.') : null);
+  el.sync = () => buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(selected.has(kids[i].id)))); // after `selected` is changed from outside
+  return el;
 }
 
-export function choreDialog({ kids, chore = null, kidId = null, onDone }) {
+export function choreDialog({ kids, chore = null, kidId = null, today = null, onDone }) {
   const editing = !!chore;
   const selected = new Set(editing ? [chore.kidId] : kidId ? [kidId] : kids.length === 1 ? [kids[0].id] : []);
   const accent = () => kids.find((k) => selected.has(k.id))?.color;
@@ -306,7 +308,7 @@ export function choreDialog({ kids, chore = null, kidId = null, onDone }) {
   const reward = moneyField({ label: 'Reward', value: chore?.rewardCents ?? 0, quick: [100, 200, 500, 1000], autofocus: false });
   let repeat = chore?.repeat ?? 'once';
   const seg = h('div', { class: 'seg seg-full', role: 'group', 'aria-label': 'How often' });
-  const dueInput = h('input', { class: 'input', id: 'chore-due', type: 'date', value: chore?.dueDate ?? '', min: localYmd(new Date()) });
+  const dueInput = h('input', { class: 'input', id: 'chore-due', type: 'date', value: chore?.dueDate ?? '', min: today ?? localYmd(new Date()) }); // `today` is the family's own date from the server
   const dueField = h('div', { class: 'field' }, h('label', { for: 'chore-due' }, 'Due date (optional)'), dueInput, h('div', { class: 'hint' }, 'Your kid gets a reminder that day, and you hear if it slips.'));
   const drawRepeat = () => {
     seg.replaceChildren(...['once', 'daily', 'weekly'].map((r) => h('button', { type: 'button', 'aria-pressed': String(repeat === r), onClick: () => { repeat = r; drawRepeat(); } }, REPEAT_LABEL[r])));
@@ -354,8 +356,13 @@ export function choreDialog({ kids, chore = null, kidId = null, onDone }) {
             await api.post('/chores', { ...body, kidId: k.id });
             made.push(k.name);
           } catch (err) {
-            if (made.length) onDone?.();
-            throw new Error(`${err.message}${made.length ? ` (Added for ${made.join(' and ')} first.)` : ''}`);
+            if (made.length) {
+              // Those kids already have it: un-pick them so pressing Add again can't create a second copy.
+              for (const done of kids.filter((x) => made.includes(x.name))) selected.delete(done.id);
+              picker?.sync();
+              onDone?.();
+            }
+            throw new Error(`${err.message}${made.length ? ` Already added for ${made.join(' and ')}, so just the others are left selected.` : ''}`);
           }
         }
         toast(`Chore added for ${made.join(' and ')}`, { emoji });
@@ -379,17 +386,24 @@ export function approveAllButton(claims, { onDone }) {
       confirmLabel: 'Approve all',
       tone: 'primary',
       onConfirm: async () => {
+        // Ask for what is waiting right now: the list on screen may be out of date, and a retry after a problem must carry on
+        // with what's left rather than repeating what's done.
+        const waiting = (await api.get('/chores')).claims;
         let done = 0;
         try {
-          for (const c of claims) {
-            await api.post(`/chore-claims/${c.id}/approve`, {});
-            done++;
+          for (const c of waiting) {
+            try {
+              await api.post(`/chore-claims/${c.id}/approve`, {});
+              done++;
+            } catch (err) {
+              if (err.code !== 'already_decided') throw err; // checked elsewhere in the meantime: nothing to do
+            }
           }
         } catch (err) {
           onDone?.();
-          throw new Error(`${done} approved so far. Then: ${err.message}`);
+          throw new Error(`${done} approved. Then: ${err.message} Fix that and press Approve all again for the rest.`);
         }
-        toast(`Approved ${done} chores`, { emoji: '🎉' });
+        toast(`Approved ${done} chore${done === 1 ? '' : 's'}`, { emoji: '🎉' });
         onDone?.();
       },
     }),

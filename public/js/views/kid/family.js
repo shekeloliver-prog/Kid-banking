@@ -63,12 +63,17 @@ export function rulesCard(d) {
 // ───────────────────────── levels, quests, my week ─────────────────────────
 
 /** "How do I earn XP?" — never a mystery. */
+let rulesLoading = false;
 export async function xpRulesDialog() {
+  if (rulesLoading) return; // a double tap while it loads must not stack two dialogs
+  rulesLoading = true;
   let p;
   try {
     p = await api.get('/kid/progress');
   } catch (e) {
     return toast(e.message, { tone: 'error' });
+  } finally {
+    rulesLoading = false;
   }
   openModal({
     title: 'How to earn XP',
