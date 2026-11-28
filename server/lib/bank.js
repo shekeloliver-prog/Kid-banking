@@ -20,6 +20,7 @@ import { createLessons } from './lessons.js';
 import { createFamily } from './family.js';
 import { createData } from './data.js';
 import { createPayments } from './payments.js';
+import { createProgress } from './progress.js';
 
 export const KID_ONLY_KINDS = ['spend', 'goal_save', 'goal_release', 'goal_purchase'];
 export const MAX_DEPOSIT_CENTS = 50_000; // $500 of practice money at a time
@@ -743,7 +744,7 @@ export function createBank(db, clock = () => new Date(), { payments = null } = {
     const buckets = new Map();
     for (let i = days - 1; i >= 0; i--) buckets.set(addDays(today, -i), 0);
     const since = new Date(clock().getTime() - (days + 1) * DAY_MS).toISOString();
-    const [spends, summary, goals, recent, requests, badges, allPendingChores, learning, cheers] = await Promise.all([
+    const [spends, summary, goals, recent, requests, badges, allPendingChores, learning, cheers, progress] = await Promise.all([
       q("SELECT amount_cents, created_at FROM transactions WHERE user_id = ? AND kind = 'spend' AND created_at > ?").all(kidId, since),
       kidSummary(kid),
       goalsFor(kidId),
@@ -753,6 +754,7 @@ export function createBank(db, clock = () => new Date(), { payments = null } = {
       core.chores.pendingClaimsForParent(parentId, 100),
       core.lessons.lessonsFor(kidId),
       core.family.kudosForKid(kidId, 5),
+      core.progress.snapshot(kidId),
     ]);
     for (const r of spends) {
       const d = dateInZone(new Date(r.created_at), zone);
@@ -767,6 +769,7 @@ export function createBank(db, clock = () => new Date(), { payments = null } = {
       badges,
       pendingChores: allPendingChores.filter((c) => c.kid.id === kidId),
       learning,
+      progress,
       cheers,
       today,
     };
@@ -775,6 +778,7 @@ export function createBank(db, clock = () => new Date(), { payments = null } = {
   async function kidOverview(kidId) {
     const kid = await getUser(kidId);
     const parent = await getUser(kid.parent_id);
+    const progress = (await core.progress.evaluate(kidId)).snapshot; // also catches up on anything finished since last look
     const [summary, goals, recent, requests, badges, chores, learning, cheers, rules] = await Promise.all([
       kidSummary(kid),
       goalsFor(kidId),
@@ -795,6 +799,7 @@ export function createBank(db, clock = () => new Date(), { payments = null } = {
       badges,
       chores,
       learning: { passedCount: learning.passedCount, total: learning.total, streak: learning.streak, doneToday: learning.doneToday },
+      progress,
       cheers,
       rules: rules.map((r) => r.text),
       today: dateInZone(clock(), parent.timezone),
@@ -835,6 +840,7 @@ export function createBank(db, clock = () => new Date(), { payments = null } = {
   core.lessons = createLessons(core);
   core.family = createFamily(core);
   core.data = createData(core);
+  core.progress = createProgress(core);
   core.payments = createPayments(core, payments);
   const insights = createInsights(core);
 
@@ -848,6 +854,7 @@ export function createBank(db, clock = () => new Date(), { payments = null } = {
     ...core.badges,
     ...core.lessons,
     ...core.family,
+    ...core.progress,
     ...core.payments,
     ...insights,
     exportFamily: core.data.exportFamily,

@@ -13,6 +13,11 @@ export class HttpError extends Error {
 export const MAX_CENTS = 1_000_000; // $10,000 per single money movement
 
 export const AVATARS = ['🦊', '🐼', '🐸', '🦄', '🐯', '🐙', '🦁', '🐧', '🐨', '🐶', '🐱', '🦖', '🚀', '⚽', '🎨', '🎮'];
+/** Extra avatars a kid unlocks by reaching a level: [emoji, level]. Parents can give any of them to any kid. */
+export const PREMIUM_AVATARS = [['🐢', 2], ['🦋', 2], ['🦉', 3], ['🐉', 4], ['🦈', 4], ['🦅', 5], ['🐺', 6], ['🦚', 7], ['🔥', 8], ['👑', 10]];
+export const ALL_AVATARS = [...AVATARS, ...PREMIUM_AVATARS.map(([a]) => a)];
+/** The level needed to use an avatar (1 for the everyday ones). */
+export const avatarLevel = (a) => PREMIUM_AVATARS.find(([x]) => x === a)?.[1] ?? 1;
 export const COLORS = ['violet', 'blue', 'teal', 'green', 'amber', 'orange', 'pink', 'red'];
 export const CATEGORIES = ['food', 'games', 'toys', 'books', 'fun', 'gifts', 'other'];
 export const FREQUENCIES = ['weekly', 'biweekly', 'monthly'];

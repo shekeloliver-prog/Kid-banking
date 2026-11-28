@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { HttpError, text, cents, oneOf, password, email, username, id, timezone, AVATARS, COLORS, CATEGORIES } from './lib/util.js';
+import { HttpError, text, cents, oneOf, password, email, username, id, timezone, AVATARS, ALL_AVATARS, avatarLevel, COLORS, CATEGORIES } from './lib/util.js';
 import { CHORE_EMOJI, REPEATS, MIN_REWARD_CENTS, MAX_REWARD_CENTS } from './lib/chores.js';
 import { INSIGHT_RANGES, activityCsv } from './lib/insights.js';
 import { KUDOS_EMOJI, MAX_RULES } from './lib/family.js';
@@ -289,7 +289,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     const name = text(ctx.body.name, { field: 'Name', max: 40 });
     const uname = username(ctx.body.username);
     const pin = password(ctx.body.password, { min: KID_PIN_MIN, field: 'PIN' });
-    const avatar = oneOf(ctx.body.avatar ?? AVATARS[0], AVATARS, { field: 'Avatar' });
+    const avatar = oneOf(ctx.body.avatar ?? AVATARS[0], ALL_AVATARS, { field: 'Avatar' });
     const color = oneOf(ctx.body.color ?? COLORS[0], COLORS, { field: 'Color' });
     const hash = await hashPassword(pin);
     const kidId = await bank.createKid(ctx.user, { name, username: uname, passwordHash: hash, avatar, color });
@@ -301,7 +301,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   patch('/api/kids/:id', 'parent', async (ctx) => {
     await bank.updateKid(ctx.user.id, id(ctx.params.id), {
       name: text(ctx.body.name, { field: 'Name', max: 40 }),
-      avatar: oneOf(ctx.body.avatar, AVATARS, { field: 'Avatar' }),
+      avatar: oneOf(ctx.body.avatar, ALL_AVATARS, { field: 'Avatar' }),
       color: oneOf(ctx.body.color, COLORS, { field: 'Color' }),
     });
     return { ok: true };
@@ -439,10 +439,11 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   post('/api/kid/learn/:key', 'kid', (ctx) => bank.submitLesson(ctx.user.id, ctx.params.key, ctx.body.answers));
   post('/api/kid/cheers/:id/thanks', 'kid', (ctx) => bank.thankKudos(ctx.user.id, id(ctx.params.id)));
   patch('/api/kid/profile', 'kid', async (ctx) => {
-    await bank.updateOwnProfile(ctx.user.id, {
-      avatar: oneOf(ctx.body.avatar, AVATARS, { field: 'Avatar' }),
-      color: oneOf(ctx.body.color, COLORS, { field: 'Color' }),
-    });
+    const avatar = oneOf(ctx.body.avatar, ALL_AVATARS, { field: 'Avatar' });
+    const need = avatarLevel(avatar);
+    // Extra avatars are earned: a kid can only pick one their level has unlocked (parents can give any avatar).
+    if (need > 1 && (await bank.levelOf(ctx.user.id)) < need) throw new HttpError(403, 'locked', `Reach level ${need} to unlock that avatar.`);
+    await bank.updateOwnProfile(ctx.user.id, { avatar, color: oneOf(ctx.body.color, COLORS, { field: 'Color' }) });
     return { user: userDto(await bank.getUser(ctx.user.id)) };
   });
 

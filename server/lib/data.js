@@ -25,6 +25,9 @@ export function createData(core) {
       ['badges', 'kid_id'],
       ['lesson_attempts', 'kid_id'],
       ['kudos', 'kid_id'],
+      ['kid_levels', 'kid_id'],
+      ['quest_weeks', 'kid_id'],
+      ['quest_done', 'kid_id'],
       ['transactions', 'user_id'],
       ['goals', 'kid_id'],
       ['money_requests', 'kid_id'],
@@ -67,6 +70,9 @@ export function createData(core) {
         ['chores', 'parent_id'],
         ['kudos', 'parent_id'],
         ['house_rules', 'parent_id'],
+        ['totp_secrets', 'user_id'],
+        ['recovery_codes', 'user_id'],
+        ['login_tickets', 'user_id'],
         ['transactions', 'user_id'],
         ['notifications', 'user_id'],
         ['sessions', 'user_id'],
@@ -107,6 +113,7 @@ export function createData(core) {
         q('SELECT * FROM lesson_attempts WHERE kid_id = ? ORDER BY id').all(k.id),
         q('SELECT * FROM kudos WHERE kid_id = ? ORDER BY id').all(k.id),
       ]);
+      const snap = await core.progress.snapshot(k.id);
       kids.push({
         name: k.name,
         username: k.username,
@@ -136,6 +143,7 @@ export function createData(core) {
         badges: badges.map((b) => ({ key: b.key, earnedAt: b.earned_at })),
         lessonAttempts: lessons.map((a) => ({ lesson: a.lesson_key, correct: a.correct, total: a.total, passed: !!a.passed, day: a.day })),
         cheers: cheers.map((c) => ({ emoji: c.emoji, message: c.message, sentAt: c.created_at, thankedAt: c.thanked_at })),
+        progress: { xp: snap.xp, level: snap.level, levelName: snap.name },
       });
     }
 

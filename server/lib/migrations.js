@@ -125,4 +125,56 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS payments_parent ON payments(parent_id, id DESC)`,
     ],
   },
+  {
+    version: 5,
+    name: 'levels and quests, two-factor sign-in, kid login safety, chore due dates',
+    statements: [
+      // The last level a kid was told about (their XP itself is always worked out from what they've done).
+      `CREATE TABLE IF NOT EXISTS kid_levels (
+         kid_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+         level      INTEGER NOT NULL DEFAULT 1,
+         updated_at TEXT NOT NULL
+       )`,
+      // Each week a kid gets three quests, chosen once and remembered so they don't change under them.
+      `CREATE TABLE IF NOT EXISTS quest_weeks (
+         kid_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         week   TEXT NOT NULL,
+         quests TEXT NOT NULL,
+         PRIMARY KEY (kid_id, week)
+       )`,
+      `CREATE TABLE IF NOT EXISTS quest_done (
+         kid_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         week      TEXT NOT NULL,
+         quest_key TEXT NOT NULL,
+         done_at   TEXT NOT NULL,
+         PRIMARY KEY (kid_id, week, quest_key)
+       )`,
+      // Two-factor sign-in for parents. enabled = 0 while a new secret is waiting for its first correct code.
+      `CREATE TABLE IF NOT EXISTS totp_secrets (
+         user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+         secret     TEXT NOT NULL,
+         enabled    INTEGER NOT NULL DEFAULT 0,
+         last_step  INTEGER NOT NULL DEFAULT 0,
+         created_at TEXT NOT NULL
+       )`,
+      `CREATE TABLE IF NOT EXISTS recovery_codes (
+         id        INTEGER PRIMARY KEY AUTOINCREMENT,
+         user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         code_hash TEXT NOT NULL,
+         used_at   TEXT
+       )`,
+      `CREATE INDEX IF NOT EXISTS recovery_user ON recovery_codes(user_id)`,
+      // Between "password was right" and "code was right": a short-lived ticket, stored hashed like a session token.
+      `CREATE TABLE IF NOT EXISTS login_tickets (
+         token_hash TEXT PRIMARY KEY,
+         user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         expires_at TEXT NOT NULL,
+         attempts   INTEGER NOT NULL DEFAULT 0
+       )`,
+      `ALTER TABLE users ADD COLUMN last_login_at TEXT`,
+      `ALTER TABLE users ADD COLUMN login_locked INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE chores ADD COLUMN due_date TEXT`,
+      `ALTER TABLE chores ADD COLUMN reminded_on TEXT`,
+    ],
+  },
 ];

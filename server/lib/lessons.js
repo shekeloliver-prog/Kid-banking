@@ -244,6 +244,7 @@ export function createLessons(core) {
       const total = results.length;
       const passed = correct / total >= PASS_RATIO;
       const beforeStreak = streakOf(await passedDays(kidId), today);
+      const levelBefore = await core.progress.levelOf(kidId);
       await q('INSERT INTO lesson_attempts (kid_id, lesson_key, correct, total, passed, day, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
         kidId,
         key,
@@ -255,7 +256,20 @@ export function createLessons(core) {
       );
       const newBadges = await core.badges.awardBadges(kidId);
       const progress = await lessonsFor(kidId);
-      return { correct, total, passed, results, streak: progress.streak, streakGrew: progress.streak > beforeStreak, passedCount: progress.passedCount, totalLessons: progress.total, newBadges };
+      const now = await core.progress.snapshot(kidId);
+      return {
+        correct,
+        total,
+        passed,
+        results,
+        streak: progress.streak,
+        streakGrew: progress.streak > beforeStreak,
+        passedCount: progress.passedCount,
+        totalLessons: progress.total,
+        newBadges,
+        xp: now.xp,
+        levelUp: now.level > levelBefore ? { level: now.level, name: now.name, emoji: now.emoji } : null,
+      };
     });
   }
 
