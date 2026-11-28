@@ -63,6 +63,12 @@ a provider id, the brand, last four digits and expiry. See *Real-money accounts 
   the reward moves from your balance to theirs exactly once. Send it back with a note if it isn't done.
 - **Insights** — spending by category, week by week and per kid over 7/30/90 days; **export** all activity as a CSV.
 - **Badges** you can see on each kid's page, and **notifications** for requests, chores, purchases, goals and missed payments.
+- **Weekly recap** — a Monday-to-Sunday look at each kid's chores, money in, spending, saving, lessons and quests next to the week before,
+  with plain-English highlights. A short version sits on your Home page.
+- **Safety page** — turn on **two-factor sign-in** (authenticator-app codes plus eight one-time recovery codes), see when each kid last signed in,
+  on how many devices and how many wrong PINs were tried, **pause** a kid's login, or sign them out of every device.
+- **Chore upgrades** — starter ideas by age, one chore for several kids at once, optional due dates (the kid gets a reminder that day and you
+  hear if it slips), and **Approve all** when several are waiting.
 - **Cheer them on** — send a kid a short message with an emoji (up to 10 a day each); they can say thanks and you'll be told.
 - **See their learning** — which Money Smarts lessons they've passed and their learning streak.
 - **House rules** — up to 8 family rules that show on every kid's home screen; kids get a heads-up when they change.
@@ -78,8 +84,11 @@ a provider id, the brand, last four digits and expiry. See *Real-money accounts 
 - **Spend** (record a purchase by category), **ask** a parent for money, and **save** toward goals
   with progress rings — hit the target and buy it, with confetti.
 - **Chores** to earn money, with a big *I did it!* button and a record of what they've earned.
-- **Money Smarts** — eight two-minute lessons (needs vs. wants, saving, goals, spending smart, earning, giving, staying safe,
-  planning) with a three-question quiz each. Scoring happens on the server, wrong answers just mean "try again", and
+- **Levels and weekly quests** — XP from chores, lessons, goals, badges and quests raises a level (Egg, Hatchling… up to Legend). Each week
+  brings three quests (like "learn two lessons" or "save toward a goal"). Higher levels unlock extra avatars. It never touches money, and XP is
+  worked out from what you've actually done, so it can't be double counted.
+- **Money Smarts** — sixteen short lessons in two levels (needs vs. wants, saving, goals, spending smart, earning, giving, staying safe,
+  planning, then change, percents, ads, borrowing, value, splitting costs, skills and scams) with a three-question quiz each. Scoring happens on the server, wrong answers just mean "try again", and
   passing lessons on consecutive days builds a learning streak. Lessons never touch anyone's balance.
 - **Badges** to collect (Goal Setter, Piggy Saver, Chore Champ, Curious Mind, On a Roll, Money Whiz…).
 - **Cheers** from their parent, and the **house rules**, right on the home screen.
@@ -138,6 +147,7 @@ allowance, not a backlog.
 | `DB_PATH` | `data/nestly.db` | Local SQLite file (ignored when `TURSO_DATABASE_URL` is set) |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | _unset_ | Use a hosted Turso database instead of a local file |
 | `CRON_SECRET` | _unset_ | Enables `/api/cron/allowances` (called daily by Vercel Cron) |
+| `DATA_KEY` | _unset_ | 32 random bytes as base64 (`openssl rand -base64 32`). When set, two-factor secrets are encrypted in the database (AES-256-GCM). A malformed value stops the server on purpose. If you set it, keep it: without the key those secrets can't be read |
 | `PAYMENTS_PROVIDER` | _unset_ | `demo` offers pretend cards so real-money accounts can be tried without Stripe |
 | `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` | _unset_ | Stripe keys that turn on real-money accounts (`sk_test_`/`pk_test_` for test mode) |
 | `ALLOW_LIVE_PAYMENTS` | _unset_ | Must be `yes` for live (`sk_live_`) Stripe keys to be used. Read *Real-money accounts and cards* first |
@@ -246,7 +256,7 @@ still due, so it can never pay twice.
 Schema changes live in `server/lib/migrations.js` as numbered steps. On startup each one runs at most once per database, inside a
 single write transaction that also records it in `schema_migrations`, so two instances starting at the same time can't both apply it.
 Existing accounts, balances and history are never reset. To change the schema, append a new entry — never edit an old one.
-The current version is 4 (account types, saved cards and card payments, on top of lessons, cheers, house rules and device names).
+The current version is 5 (levels and quests, two-factor sign-in, kid login controls and chore due dates, on top of account types and cards, lessons, cheers, house rules and device names).
 
 ## Tests
 
