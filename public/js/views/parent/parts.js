@@ -1,10 +1,9 @@
 import { h, setBusy } from '../../dom.js';
 import { icon } from '../../icons.js';
 import { api } from '../../api.js';
-import { avatar, pill, meter, formModal, confirmModal, moneyField, textField, passwordField, pickerGrid, toast, banner, openModal } from '../../ui.js';
+import { avatar, pill, meter, formModal, confirmModal, moneyField, textField, passwordField, pickerGrid, toast, banner } from '../../ui.js';
 import { state } from '../../shell.js';
 import { isReal, modeNote, cardLabel } from '../../plan.js';
-import { cardForm } from '../../card-form.js';
 import { money, moneyCompact, describeAllowance, timeAgo, AVATARS, COLORS, formatDay, CHORE_EMOJI, REPEAT_LABEL, KUDOS_EMOJI, CHEER_IDEAS } from '../../format.js';
 
 // ───────────────────────── dialogs ─────────────────────────
@@ -369,16 +368,6 @@ export function cheerDialog(kid, onDone) {
 
 // ───────────────────────── cards (real-money accounts) ─────────────────────────
 
-/** Opens the secure card form in a dialog. */
-export function addCardDialog({ onDone }) {
-  const modal = openModal({
-    title: 'Add a card',
-    subtitle: 'Used to add money to your family bank.',
-    body: cardForm({ onSaved: (card) => { modal.close(); onDone?.(card); } }),
-  });
-  return modal;
-}
-
 /** Charge a saved card and credit the balance. Loads the card list first, so it can offer a choice. */
 export async function cardTopUpDialog({ balanceCents, onDone }) {
   let cards;
@@ -390,7 +379,11 @@ export async function cardTopUpDialog({ balanceCents, onDone }) {
   } catch (err) {
     return toast(err.message, { tone: 'error' });
   }
-  if (!cards.length) return addCardDialog({ onDone: () => cardTopUpDialog({ balanceCents, onDone }) });
+  if (!cards.length) {
+    toast('Add a card first', { emoji: '💳' });
+    location.hash = '#/funding?add=1'; // the card form lives on the Funding page, not in a dialog (see funding.js)
+    return;
+  }
 
   const amount = moneyField({ label: 'How much do you want to add?', quick: [1000, 2500, 5000, 10000] });
   let cardId = (cards.find((c) => c.isDefault) ?? cards[0]).id;
@@ -407,8 +400,9 @@ export async function cardTopUpDialog({ balanceCents, onDone }) {
       const cents = amount.getCents();
       if (!(cents >= limits.minChargeCents)) throw new Error(`The smallest top-up is ${money(limits.minChargeCents)}.`);
       if (cents > limits.maxChargeCents) throw new Error(`You can add up to ${money(limits.maxChargeCents)} at a time.`);
-      await api.post('/payments/charge', { amountCents: cents, cardId });
-      toast(`Added ${money(cents)}`, { emoji: '💳' });
+      const r = await api.post('/payments/charge', { amountCents: cents, cardId });
+      if (r.payment.status === 'pending') toast('Your payment is still being confirmed. It will show up on the Funding page when it’s done.', { emoji: '⏳' });
+      else toast(`Added ${money(cents)}`, { emoji: '💳' });
       onDone?.();
     },
   });

@@ -39,10 +39,10 @@ export function cardForm({ onSaved, submitLabel = 'Save card' }) {
       retry ? h('div', null, h('button', { class: 'btn', type: 'button', onClick: start }, 'Try again')) : null,
     );
 
-  async function saveWithServer(extra = {}) {
-    const r = await api.post('/payments/card/confirm', { setupIntentId: setup.setupIntentId, ...extra });
+  async function saveWithServer() {
+    const r = await api.post('/payments/card/confirm', { setupIntentId: setup.setupIntentId });
     toast('Card saved', { emoji: '💳' });
-    onSaved?.(r.card);
+    await onSaved?.(r.card);
   }
 
   function demo() {
@@ -82,17 +82,22 @@ export function cardForm({ onSaved, submitLabel = 'Save card' }) {
     const form = h('form', { class: 'stack', novalidate: true }, error, mount, save, h('p', { class: 'tiny muted' }, 'Your card details go straight to Stripe. Nestly never sees or stores your card number.'));
     root.replaceChildren(form);
     elements.create('payment', { layout: 'tabs' }).mount(mount);
+    let savedWithStripe = false; // once Stripe has the card, a retry only has to tell our server (asking Stripe again would error)
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       error.hidden = true;
       setBusy(save, true);
       try {
-        const { error: stripeError } = await stripe.confirmSetup({ elements, redirect: 'if_required', confirmParams: { return_url: `${location.origin}/#/funding` } });
-        if (stripeError) throw new Error(stripeError.message || 'That card could not be saved.');
+        if (!savedWithStripe) {
+          const { error: stripeError } = await stripe.confirmSetup({ elements, redirect: 'if_required', confirmParams: { return_url: `${location.origin}/#/funding` } });
+          if (stripeError) throw new Error(stripeError.message || 'That card could not be saved.');
+          savedWithStripe = true;
+        }
         await saveWithServer();
       } catch (err) {
         error.replaceChildren(icon('info', 18), h('span', null, err.message));
         error.hidden = false;
+      } finally {
         setBusy(save, false);
       }
     });
@@ -105,8 +110,12 @@ export function cardForm({ onSaved, submitLabel = 'Save card' }) {
     } catch (err) {
       return fail(err.message, err.status !== 429 && err.status !== 503);
     }
-    if (setup.provider === 'demo') demo();
-    else stripeForm();
+    if (setup.provider === 'demo') return demo();
+    try {
+      await stripeForm();
+    } catch (err) {
+      fail(err.message || 'The secure card form did not start.', true);
+    }
   }
 
   start();

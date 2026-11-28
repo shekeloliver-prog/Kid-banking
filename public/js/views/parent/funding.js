@@ -6,7 +6,8 @@ import { state } from '../../shell.js';
 import { money, timeAgo } from '../../format.js';
 import { pill, banner, toast, confirmModal, emptyState } from '../../ui.js';
 import { isReal, modeNote, cardLabel, cardExpiry } from '../../plan.js';
-import { addFundsDialog, addCardDialog } from './parts.js';
+import { cardForm } from '../../card-form.js';
+import { addFundsDialog } from './parts.js';
 
 export const fundingView = defineView({
   title: 'Funding',
@@ -47,6 +48,22 @@ const STATUS = { succeeded: ['Paid', 'pos'], pending: ['Confirming…', 'warn'],
 
 function realFunding(d, p, refresh) {
   const note = modeNote(state.config);
+  // The card form opens in the page itself, not a dialog: Stripe may need to show a bank-verification frame, and that can't
+  // appear above a modal dialog. While it's open the page won't reload itself (data-keep).
+  const slot = h('div');
+  const openAddCard = () => {
+    const close = () => slot.replaceChildren();
+    slot.replaceChildren(
+      h('section', { class: 'card', 'data-keep': 'true', id: 'add-card' },
+        h('div', { class: 'card-head' }, h('div', null, h('h2', { class: 'card-title' }, 'Add a card'), h('p', { class: 'card-sub' }, 'Used to add money to your family bank.')), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onClick: close }, 'Cancel')),
+        cardForm({ onSaved: () => { close(); refresh({ silent: true }); } })),
+    );
+    slot.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+  if ((location.hash.split('?')[1] ?? '').includes('add=1')) {
+    history.replaceState(null, '', '#/funding'); // asked for by a link: open it once, don't reopen on refresh
+    queueMicrotask(openAddCard);
+  }
   return h(
     'div',
     { class: 'stack-lg' },
@@ -57,7 +74,8 @@ function realFunding(d, p, refresh) {
       h('div', { class: 'hero-amount' }, money(d.balanceCents)),
       h('div', { class: 'cluster' }, h('button', { class: 'btn btn-light', onClick: () => addFundsDialog({ balanceCents: d.balanceCents, onDone: refresh }) }, icon('plus', 18), 'Add money'))),
     h('section', null,
-      h('div', { class: 'section-head' }, h('h2', null, 'Your cards'), h('button', { class: 'btn btn-sm', onClick: () => addCardDialog({ onDone: refresh }) }, icon('plus', 16), 'Add a card')),
+      h('div', { class: 'section-head' }, h('h2', null, 'Your cards'), h('button', { class: 'btn btn-sm', onClick: openAddCard }, icon('plus', 16), 'Add a card')),
+      slot,
       h('div', { class: 'card card-flush' }, p.cards.map((c) => cardRow(c, p.cards.length, refresh)))),
     h('section', null,
       h('div', { class: 'section-head' }, h('h2', null, 'Card payments')),

@@ -237,7 +237,8 @@ export function describeTx(tx, view) {
   const goalName = tx.counterparty ?? 'a goal';
   switch (tx.kind) {
     case 'deposit':
-      return { icon: 'plus', tone: 'pos', title: 'Added practice funds', sub: null };
+      // A card top-up carries the card in its note ('Card Visa •• 4242'); free practice funds don't.
+      return tx.note?.startsWith('Card ') ? { icon: 'card', tone: 'pos', title: `Added from ${tx.note.slice(5)}`, sub: null } : { icon: 'plus', tone: 'pos', title: 'Added practice funds', sub: null };
     case 'send':
       return { icon: 'send', tone: 'info', title: `Sent to ${cp}`, sub: tx.note };
     case 'receive':
@@ -541,7 +542,7 @@ export function filteredActivity({ view, first, fetchPage, emptyText }) {
     let cursor = page.nextBefore;
     const filtered = !!(filters.q || filters.dir || filters.days);
     // While filters are on, the page must not quietly reload itself (that would wipe what you typed).
-    host.dataset.filtered = String(filtered);
+    host.dataset.keep = String(filtered);
     host.replaceChildren(
       activityList(page.items, view, {
         hasMore: !!cursor,

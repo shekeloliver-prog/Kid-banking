@@ -17,6 +17,9 @@ export const DAILY_CHARGE_CAP_CENTS = 100_000;
 export const MAX_CARDS = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PENDING_SETTLE_AFTER_MS = 20_000;
+// A payment we never heard back about is looked up at the provider first. If it still isn't there after this long it never
+// happened, so it is closed as failed (that also stays well inside the provider's 24-hour idempotency window).
+const GIVE_UP_AFTER_MS = 10 * 60 * 1000;
 
 /** kind: 'declined' (the card/bank said no), 'invalid' (we sent something wrong), 'unavailable' (couldn't reach it: outcome unknown). */
 export class PaymentError extends Error {
@@ -30,7 +33,7 @@ export class PaymentError extends Error {
 // ───────────────────────── Stripe (REST, no SDK) ─────────────────────────
 
 const STRIPE_API = 'https://api.stripe.com/v1';
-const ID = { setup: /^seti_[A-Za-z0-9_]{6,80}$/, method: /^pm_[A-Za-z0-9_]{6,80}$/, customer: /^cus_[A-Za-z0-9_]{6,80}$/ };
+const ID = { intent: /^pi_[A-Za-z0-9_]{6,80}$/, setup: /^seti_[A-Za-z0-9_]{6,80}$/, method: /^pm_[A-Za-z0-9_]{6,80}$/, customer: /^cus_[A-Za-z0-9_]{6,80}$/ };
 
 /** application/x-www-form-urlencoded the way Stripe wants it: nested keys as a[b], lists as a[]. */
 export function formEncode(params, prefix = '', out = new URLSearchParams()) {
@@ -67,13 +70,14 @@ export function stripeProvider({ secretKey, publishableKey, fetchImpl = globalTh
     const data = await res.json().catch(() => null);
     if (res.ok) return data;
     const e = data?.error ?? {};
-    if (res.status >= 500 || res.status === 429) throw new PaymentError('unavailable', 'The payment service is busy.');
+    // 409 is "that idempotency key is still being processed" (or a lock timeout): nothing was decided, ask again later.
+    if (res.status >= 500 || res.status === 429 || res.status === 409) throw new PaymentError('unavailable', 'The payment service is busy.');
     if (e.type === 'card_error') {
       throw new PaymentError('declined', e.code === 'authentication_required' ? 'Your bank wants extra verification for this card. Please try another card.' : (e.message || 'Your card was declined.'), {
         paymentIntentId: e.payment_intent?.id,
       });
     }
-    throw new PaymentError('invalid', 'The payment service rejected the request.', { code: e.code });
+    throw new PaymentError('invalid', 'The payment service rejected the request.', { providerCode: e.code });
   }
 
   const card = (pm) => (pm?.card ? { id: pm.id, brand: pm.card.brand, last4: pm.card.last4, expMonth: pm.card.exp_month, expYear: pm.card.exp_year } : null);
@@ -110,6 +114,17 @@ export function stripeProvider({ secretKey, publishableKey, fetchImpl = globalTh
         throw err;
       }
     },
+    async retrievePayment(id) {
+      if (!ID.intent.test(id)) throw new PaymentError('invalid', 'Not a valid payment id.');
+      const p = await call('GET', `/payment_intents/${id}`);
+      return { id: p.id, status: p.status };
+    },
+    /** Looks for the PaymentIntent a pending row may already have created (a customer's list is strongly consistent, unlike search). */
+    async findPayment({ customerId, paymentId, amountCents, sinceMs }) {
+      const list = await call('GET', '/payment_intents', { customer: customerId, limit: 100, created: { gte: Math.floor(sinceMs / 1000) } });
+      const hit = (list.data ?? []).find((p) => String(p.metadata?.nestly_payment_id) === String(paymentId) && p.amount === amountCents);
+      return hit ? { id: hit.id, status: hit.status } : null;
+    },
     async detachPaymentMethod(id) {
       if (ID.method.test(id)) await call('POST', `/payment_methods/${id}/detach`, {});
     },
@@ -123,29 +138,48 @@ export function stripeProvider({ secretKey, publishableKey, fetchImpl = globalTh
 
 /**
  * Stands in for Stripe in development, demos and tests. "Cards" are two canned test cards chosen in the UI, so no card
- * digits are ever typed or sent. Charges are idempotent by key, like the real thing.
+ * digits are ever typed or sent. It behaves like Stripe where it matters for safety: charges are idempotent by key (and a
+ * saved failure is replayed for that key), payments can be looked up afterwards, and the `test switches` below let tests
+ * reproduce lost replies, stuck payments and outages.
  */
 export function fakeProvider() {
   let n = 0;
   const setups = new Map();
   const methods = new Map();
-  const charges = new Map();
+  const intents = [];
+  const keys = new Map();
+  const unreachable = () => new PaymentError('unavailable', 'The payment service did not answer.');
   const provider = {
     name: 'demo',
     mode: 'demo',
     publishableKey: null,
     calls: [],
-    failNextPaymentAfterSuccess: false,
-    hold: null, // tests: a promise that charges wait on, to hold a payment "in flight"
+    // ── test switches ──
+    failNextPaymentAfterSuccess: false, // the charge happens but the reply is lost
+    failNextPaymentBeforeCreate: false, // a 5xx that Stripe saves against the key: that key keeps failing, nothing is created
+    nextPaymentStatus: null, // e.g. 'processing' for the next charge
+    down: false, // every call fails as unreachable
+    missingCustomers: new Set(), // customers the provider "no longer knows" (e.g. after switching keys)
+    hold: null, // a promise that charges wait on, to hold a payment in flight
+    forgetIdempotencyKeys: () => keys.clear(), // what Stripe does after 24 hours
+    completeIntent(id, status = 'succeeded') {
+      intents.find((i) => i.id === id).status = status;
+    },
+    intents,
+    // ── the provider interface ──
     async createCustomer() {
+      if (provider.down) throw unreachable();
       return { id: `cus_demo_${++n}` };
     },
     async createSetupIntent({ customerId }) {
+      if (provider.down) throw unreachable();
+      if (provider.missingCustomers.has(customerId)) throw new PaymentError('invalid', 'No such customer.', { providerCode: 'resource_missing' });
       const id = `seti_demo_${++n}`;
       setups.set(id, { customerId, status: 'requires_payment_method', paymentMethod: null });
       return { id, clientSecret: `${id}_secret` };
     },
     async retrieveSetupIntent(id) {
+      if (provider.down) throw unreachable();
       const s = setups.get(id);
       if (!s) throw new PaymentError('invalid', 'Unknown setup.');
       return { id, status: s.status, customerId: s.customerId, paymentMethod: s.paymentMethod };
@@ -159,28 +193,50 @@ export function fakeProvider() {
       Object.assign(s, { status: 'succeeded', paymentMethod: pm });
       return pm;
     },
-    async createPayment({ paymentMethodId, amountCents, idempotencyKey }) {
+    async createPayment({ customerId, paymentMethodId, amountCents, idempotencyKey, metadata }) {
       provider.calls.push({ paymentMethodId, amountCents, idempotencyKey });
+      if (provider.down) throw unreachable();
       if (provider.hold) await provider.hold;
-      const seen = charges.get(idempotencyKey);
+      const seen = keys.get(idempotencyKey);
       if (seen) {
         if (seen.error) throw seen.error;
-        return seen;
+        return seen.result;
       }
       const pm = methods.get(paymentMethodId);
       if (!pm) throw new PaymentError('invalid', 'Unknown card.');
-      if (pm.last4 === '0002') {
-        const error = new PaymentError('declined', 'Your card was declined.');
-        charges.set(idempotencyKey, { error });
+      if (provider.failNextPaymentBeforeCreate) {
+        provider.failNextPaymentBeforeCreate = false;
+        const error = unreachable();
+        keys.set(idempotencyKey, { error });
         throw error;
       }
-      const result = { id: `pi_demo_${++n}`, status: 'succeeded' };
-      charges.set(idempotencyKey, result);
+      if (pm.last4 === '0002') {
+        const error = new PaymentError('declined', 'Your card was declined.');
+        keys.set(idempotencyKey, { error });
+        throw error;
+      }
+      const status = provider.nextPaymentStatus ?? 'succeeded';
+      provider.nextPaymentStatus = null;
+      const intent = { id: `pi_demo_${++n}`, status, customerId, amountCents, metadata: { ...metadata } };
+      intents.push(intent);
+      const result = { id: intent.id, status };
+      keys.set(idempotencyKey, { result });
       if (provider.failNextPaymentAfterSuccess) {
         provider.failNextPaymentAfterSuccess = false;
-        throw new PaymentError('unavailable', 'The payment service did not answer.'); // charged, but we never heard back
+        throw unreachable(); // charged, but we never heard back
       }
       return result;
+    },
+    async retrievePayment(id) {
+      if (provider.down) throw unreachable();
+      const i = intents.find((x) => x.id === id);
+      if (!i) throw new PaymentError('invalid', 'Unknown payment.');
+      return { id: i.id, status: i.status };
+    },
+    async findPayment({ customerId, paymentId, amountCents }) {
+      if (provider.down) throw unreachable();
+      const i = intents.find((x) => x.customerId === customerId && String(x.metadata?.nestly_payment_id) === String(paymentId) && x.amountCents === amountCents);
+      return i ? { id: i.id, status: i.status } : null;
     },
     async detachPaymentMethod(id) {
       methods.delete(id);
@@ -248,13 +304,36 @@ export function createPayments(core, provider) {
 
   // ───── cards ─────
 
+  /** Runs provider calls and turns provider failures into friendly API errors (no provider detail reaches the client). */
+  async function guarded(fn) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!(err instanceof PaymentError)) throw err;
+      if (err.kind === 'declined') throw new HttpError(402, 'card_declined', err.message);
+      if (err.kind === 'unavailable') throw new HttpError(502, 'payments_unavailable', "We couldn't reach the payment service. Please try again in a moment.");
+      throw new HttpError(502, 'payment_failed', 'Something went wrong with the payment service. Please try again.');
+    }
+  }
+
   async function startCardSetup(parentId) {
     const parent = await realParent(parentId);
     const count = (await q('SELECT COUNT(*) AS n FROM payment_methods WHERE parent_id = ?').get(parentId)).n;
     if (count >= MAX_CARDS) throw new HttpError(400, 'limit', `You can save up to ${MAX_CARDS} cards. Remove one first.`);
-    const customerId = await ensureCustomer(parent);
-    const si = await provider.createSetupIntent({ customerId });
-    return { setupIntentId: si.id, clientSecret: si.clientSecret, publishableKey: provider.publishableKey, provider: provider.name, mode: provider.mode };
+    return guarded(async () => {
+      let customerId = await ensureCustomer(parent);
+      let si;
+      try {
+        si = await provider.createSetupIntent({ customerId });
+      } catch (err) {
+        // The stored customer id can be stale (for example after switching from test keys to live ones): make a fresh one once.
+        if (!(err instanceof PaymentError) || err.providerCode !== 'resource_missing') throw err;
+        await q('UPDATE users SET card_customer_id = NULL WHERE id = ?').run(parentId);
+        customerId = await ensureCustomer(await getUser(parentId));
+        si = await provider.createSetupIntent({ customerId });
+      }
+      return { setupIntentId: si.id, clientSecret: si.clientSecret, publishableKey: provider.publishableKey, provider: provider.name, mode: provider.mode };
+    });
   }
 
   /** The browser says it saved a card with the provider; we check with the provider ourselves before believing it. */
@@ -333,11 +412,16 @@ export function createPayments(core, provider) {
   }
 
   /**
-   * Asks the provider to charge a pending payment and, if it succeeded, credits the balance — once. The provider call
-   * is idempotent on the row's own key, so settling the same row again (after a crash or a timeout) returns the original
-   * outcome instead of charging again, and the status flip below makes the credit happen at most once.
+   * Takes a pending payment to its conclusion and, if the money was really taken, credits the balance, once.
+   *
+   * The provider is asked at most once per idempotency key until we know more. A retry (`retry: true`, after a crash or a lost
+   * reply) first LOOKS UP what the provider already has, by its payment id or by our own id in the payment's metadata, rather
+   * than blindly charging again: provider idempotency keys are forgotten after 24 hours, and a saved failure is replayed for
+   * its key, so re-sending a stale request could double-charge or never resolve. A payment that can't be found after
+   * GIVE_UP_AFTER_MS never happened and is closed as failed. The credit itself is guarded by flipping the row from
+   * 'pending', so it can only happen once however many paths arrive here.
    */
-  async function settle(id) {
+  async function settle(id, { retry = false } = {}) {
     const row = await q(
       `SELECT p.*, m.provider_ref AS pm_ref, u.card_customer_id FROM payments p
        LEFT JOIN payment_methods m ON m.id = p.payment_method_id JOIN users u ON u.id = p.parent_id
@@ -348,9 +432,16 @@ export function createPayments(core, provider) {
       await markFailed(id, 'The card was removed before the payment finished.');
       throw new HttpError(409, 'card_busy', 'That card is no longer on your account.');
     }
-    let result;
+    const createdMs = Date.parse(row.created_at);
+    let result = null;
     try {
-      result = await provider.createPayment({
+      if (row.provider_ref) result = await provider.retrievePayment(row.provider_ref);
+      else if (retry) result = await provider.findPayment({ customerId: row.card_customer_id, paymentId: row.id, amountCents: row.amount_cents, sinceMs: createdMs - 60_000 });
+      if (!result && retry && clock().getTime() - createdMs > GIVE_UP_AFTER_MS) {
+        await markFailed(id, 'The payment did not complete, and nothing was charged.');
+        return paymentDto(await q('SELECT * FROM payments WHERE id = ?').get(id));
+      }
+      result ??= await provider.createPayment({
         customerId: row.card_customer_id,
         paymentMethodId: row.pm_ref,
         amountCents: row.amount_cents,
@@ -359,29 +450,39 @@ export function createPayments(core, provider) {
         metadata: { nestly_payment_id: row.id, nestly_parent_id: row.parent_id },
       });
     } catch (err) {
-      if (err instanceof PaymentError && err.kind === 'declined') {
+      if (!(err instanceof PaymentError)) throw err;
+      if (err.kind === 'declined') {
         await markFailed(id, err.message);
         throw new HttpError(402, 'card_declined', err.message);
       }
-      if (err instanceof PaymentError && err.kind === 'invalid') {
+      if (err.kind === 'invalid') {
         await markFailed(id, 'The payment could not be processed.');
         throw new HttpError(502, 'payment_failed', 'The payment could not be processed. Nothing was charged.');
       }
-      // Couldn't reach the provider: it may or may not have charged. Leave it pending so it can be settled safely.
+      // Couldn't get an answer: it may or may not have been charged. Leave it pending; it is looked up again shortly.
       throw new HttpError(502, 'payment_unknown', "We couldn't confirm that payment yet. Please don't try again right away. If it went through, it will appear on this page within a minute or two.");
     }
-    if (result.status === 'processing') throw new HttpError(202, 'payment_processing', 'Your payment is still processing. It will appear here when it finishes.');
+    return finish(row, result);
+  }
+
+  async function finish(row, result) {
+    if (result.status === 'processing') {
+      // Not final yet (the bank is still deciding). Remember which payment it is, so it can be asked about later.
+      await q('UPDATE payments SET provider_ref = ? WHERE id = ? AND provider_ref IS NULL').run(result.id, row.id);
+      return paymentDto(await q('SELECT * FROM payments WHERE id = ?').get(row.id));
+    }
     if (result.status !== 'succeeded') {
-      await markFailed(id, 'The bank needs extra verification for this card.');
-      throw new HttpError(402, 'card_declined', 'Your bank wants extra verification for this card. Please try another card.');
+      const why = result.status === 'requires_action' ? 'Your bank wants extra verification for this card. Please try another card.' : "The payment didn't go through. Nothing was charged.";
+      await markFailed(row.id, why);
+      throw new HttpError(402, 'card_declined', why);
     }
     return atomic(async () => {
-      const done = await q("UPDATE payments SET status = 'succeeded', provider_ref = ?, settled_at = ? WHERE id = ? AND status = 'pending'").run(result.id, nowIso(), id);
+      const done = await q("UPDATE payments SET status = 'succeeded', provider_ref = ?, settled_at = ? WHERE id = ? AND status = 'pending'").run(result.id, nowIso(), row.id);
       if (done.changes) {
         await post(row.parent_id, { kind: 'deposit', amount: row.amount_cents, note: `Card ${row.card_label}` });
         await notify(row.parent_id, { icon: '💳', title: `${money(row.amount_cents)} added`, body: `Charged to ${row.card_label}.`, link: '#/funding' });
       }
-      return paymentDto(await q('SELECT * FROM payments WHERE id = ?').get(id));
+      return paymentDto(await q('SELECT * FROM payments WHERE id = ?').get(row.id));
     });
   }
 
@@ -390,7 +491,7 @@ export function createPayments(core, provider) {
     if (!provider) return;
     const before = new Date(clock().getTime() - PENDING_SETTLE_AFTER_MS).toISOString();
     const rows = await q("SELECT id FROM payments WHERE parent_id = ? AND status = 'pending' AND created_at < ?").all(parentId, before);
-    for (const r of rows) await settle(r.id).catch(() => {});
+    for (const r of rows) await settle(r.id, { retry: true }).catch(() => {});
   }
 
   async function chargeCard(parentId, { amountCents, cardId = null }) {
@@ -398,14 +499,15 @@ export function createPayments(core, provider) {
     if (!Number.isSafeInteger(amountCents) || amountCents < MIN_CHARGE_CENTS) throw new HttpError(400, 'invalid', `The smallest top-up is ${money(MIN_CHARGE_CENTS)}.`);
     if (amountCents > MAX_CHARGE_CENTS) throw new HttpError(400, 'invalid', `You can add up to ${money(MAX_CHARGE_CENTS)} at a time.`);
     await reconcilePayments(parentId);
-    const payment = await atomic(async () => {
+    const paymentId = await atomic(async () => {
       const card = cardId ? await ownCard(parentId, cardId) : await q('SELECT * FROM payment_methods WHERE parent_id = ? ORDER BY is_default DESC, id LIMIT 1').get(parentId);
       if (!card) throw new HttpError(409, 'no_card', 'Add a card first.');
       if (await q("SELECT 1 AS x FROM payments WHERE parent_id = ? AND status = 'pending'").get(parentId)) {
         throw new HttpError(409, 'payment_in_progress', 'A payment is still being confirmed. Please wait a moment before adding more.');
       }
+      // The 24-hour window counts from when the money was actually taken.
       const since = new Date(clock().getTime() - DAY_MS).toISOString();
-      const used = (await q("SELECT COALESCE(SUM(amount_cents), 0) AS s FROM payments WHERE parent_id = ? AND status = 'succeeded' AND created_at > ?").get(parentId, since)).s;
+      const used = (await q("SELECT COALESCE(SUM(amount_cents), 0) AS s FROM payments WHERE parent_id = ? AND status = 'succeeded' AND COALESCE(settled_at, created_at) > ?").get(parentId, since)).s;
       if (used + amountCents > DAILY_CHARGE_CAP_CENTS) {
         throw new HttpError(400, 'daily_limit', `You can add up to ${money(DAILY_CHARGE_CAP_CENTS)} in 24 hours. You've added ${money(used)} so far.`);
       }
@@ -419,7 +521,10 @@ export function createPayments(core, provider) {
       );
       return Number(info.lastInsertRowid);
     });
-    return settle(payment);
+    const payment = await settle(paymentId);
+    // Another path (a reconcile) may have closed it as failed while we waited: never report that as success.
+    if (payment.status === 'failed') throw new HttpError(402, 'card_declined', payment.failure ?? "The payment didn't go through.");
+    return payment; // 'succeeded', or 'pending' while the bank is still deciding
   }
 
   async function paymentHistory(parentId, limit = 20) {

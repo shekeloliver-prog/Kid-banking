@@ -103,9 +103,9 @@ async function poll() {
       const { items } = await api.get('/notifications');
       const latest = items.find((n) => !n.read);
       if (latest) toast(latest.title, { emoji: latest.icon });
-      // Don't reload the page under someone who has a dialog open, active filters, or is typing in a box.
+      // Don't reload the page under someone who has a dialog open, active filters or a half-filled card form, or is typing in a box.
       const typing = document.activeElement?.matches?.('input, textarea, select') ?? false;
-      if (current?.view?.autoRefresh && !typing && !document.querySelector('dialog[open], [data-filtered="true"]')) current.view.refresh({ silent: true });
+      if (current?.view?.autoRefresh && !typing && !document.querySelector('dialog[open], [data-keep="true"]')) current.view.refresh({ silent: true });
     }
   } catch {
     /* offline – try again next tick */

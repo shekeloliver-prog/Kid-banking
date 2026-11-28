@@ -1,6 +1,6 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createClient } from '@libsql/client';
@@ -20,7 +20,9 @@ after(() => H.close());
 beforeEach(async () => {
   H.reset();
   provider.calls.length = 0;
-  provider.failNextPaymentAfterSuccess = false;
+  provider.intents.length = 0;
+  Object.assign(provider, { failNextPaymentAfterSuccess: false, failNextPaymentBeforeCreate: false, nextPaymentStatus: null, down: false, hold: null });
+  provider.missingCustomers.clear();
   for (const l of Object.values(H.app.limiters)) await l.clear();
 });
 
@@ -240,9 +242,8 @@ test('if we never hear back from the provider, the payment is settled later with
   const hist = (await p.c.get('/api/payments')).body.payments; // listing settles anything left over
   assert.equal(hist[0].status, 'succeeded');
   assert.equal(await balance(p), 4000);
-  const keys = provider.calls.map((c) => c.idempotencyKey);
-  assert.equal(keys.length, 2);
-  assert.equal(keys[0], keys[1], 'the retry used the same idempotency key, so the provider could not charge again');
+  assert.equal(provider.calls.length, 1, 'the retry looked the payment up instead of charging again');
+  assert.equal(provider.intents.length, 1, 'the card was charged exactly once');
 
   await p.c.get('/api/payments');
   await p.c.get('/api/payments');
@@ -278,6 +279,109 @@ test('there is a daily limit on top-ups, and it resets after 24 hours', async ()
   H.advance(DAY + 1000);
   await H.relogin(p);
   assert.equal((await charge(p, 500)).status, 200);
+});
+
+test('a payment whose reply was lost is found at the provider even after its idempotency key has expired — never charged twice', async () => {
+  const p = await realParent();
+  await addCard(p);
+  provider.failNextPaymentAfterSuccess = true;
+  assert.equal((await charge(p, 5000)).status, 502);
+  provider.forgetIdempotencyKeys(); // what Stripe does after 24 hours
+  H.advance(25 * 60 * 60 * 1000);
+  const hist = (await p.c.get('/api/payments')).body.payments;
+  assert.equal(hist[0].status, 'succeeded');
+  assert.equal(provider.intents.length, 1, 'no second charge was made');
+  assert.equal(await balance(p), 5000, 'credited once for the one charge');
+  await H.assertLedgerBalanced();
+});
+
+test('a payment that never reached the provider is given up on safely, and does not block the next one for ever', async () => {
+  const p = await realParent();
+  await addCard(p);
+  provider.failNextPaymentBeforeCreate = true; // a 5xx the provider saves against our key
+  assert.equal((await charge(p, 2000)).status, 502);
+  H.advance(30_000);
+  assert.equal((await p.c.get('/api/payments')).body.payments[0].status, 'pending', 'still unconfirmed: retrying the same key just replays the failure');
+  assert.equal((await charge(p, 2000)).status, 409);
+  assert.equal(provider.intents.length, 0);
+
+  H.advance(11 * 60 * 1000);
+  const hist = (await p.c.get('/api/payments')).body.payments;
+  assert.equal(hist[0].status, 'failed');
+  assert.match(hist[0].failure, /nothing was charged/);
+  assert.equal(await balance(p), 0);
+  assert.equal((await charge(p, 2000)).status, 200, 'a fresh payment works');
+  assert.equal(provider.intents.length, 1);
+  assert.equal(await balance(p), 2000);
+  await H.assertLedgerBalanced();
+});
+
+test('a payment the bank is still deciding on is reported as pending, then settled once it finishes', async () => {
+  const p = await realParent();
+  await addCard(p);
+  provider.nextPaymentStatus = 'processing';
+  const r = await charge(p, 3000);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.payment.status, 'pending', 'the client is told it is not done');
+  assert.equal(r.body.balanceCents, 0);
+  assert.equal(await balance(p), 0);
+  assert.equal((await charge(p, 1000)).status, 409, 'no new payment while one is open');
+
+  provider.completeIntent(provider.intents[0].id);
+  H.advance(30_000);
+  assert.equal((await p.c.get('/api/payments')).body.payments[0].status, 'succeeded');
+  assert.equal(await balance(p), 3000);
+  await p.c.get('/api/payments');
+  assert.equal(await balance(p), 3000, 'settled once');
+
+  provider.nextPaymentStatus = 'processing';
+  await charge(p, 1000);
+  provider.completeIntent(provider.intents[1].id, 'canceled');
+  H.advance(30_000);
+  assert.equal((await p.c.get('/api/payments')).body.payments[0].status, 'failed');
+  assert.equal(await balance(p), 3000, 'a payment that falls through credits nothing');
+  await H.assertLedgerBalanced();
+});
+
+test('when the payment service is down, card setup says so plainly and leaks no provider detail', async () => {
+  const p = await realParent();
+  provider.down = true;
+  const r = await p.c.post('/api/payments/card/setup');
+  assert.equal(r.status, 502);
+  assert.equal(r.body.error.code, 'payments_unavailable');
+  assert.ok(!('detail' in r.body.error));
+  assert.equal((await p.c.get('/api/parent/overview')).status, 402, 'still just needs a card');
+  provider.down = false;
+  assert.equal((await p.c.post('/api/payments/card/setup')).status, 200);
+});
+
+test('a stale customer id (e.g. after switching Stripe keys) is replaced instead of breaking card setup', async () => {
+  const p = await realParent();
+  await addCard(p);
+  const old = (await H.app.db.get('SELECT card_customer_id AS c FROM users WHERE id = ?', [p.user.id])).c;
+  provider.missingCustomers.add(old);
+  const r = await p.c.post('/api/payments/card/setup');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const fresh = (await H.app.db.get('SELECT card_customer_id AS c FROM users WHERE id = ?', [p.user.id])).c;
+  assert.notEqual(fresh, old);
+});
+
+test('a real-money family can still download its data before adding a card', async () => {
+  const p = await realParent();
+  const r = await p.c.get('/api/export.json');
+  assert.equal(r.status, 200);
+  assert.equal(JSON.parse(r.raw).parent.plan, 'real');
+  assert.ok(!/Practice money only/.test(r.raw));
+});
+
+test('card top-ups are labelled as card top-ups in activity and in the export', async () => {
+  const p = await realParent();
+  await addCard(p);
+  await charge(p, 1500);
+  const row = (await p.c.get('/api/activity')).body.items[0];
+  assert.equal(row.note, 'Card Visa •• 4242');
+  const csv = (await p.c.get('/api/export.csv')).raw;
+  assert.ok(/Added funds/.test(csv) && !/practice/i.test(csv));
 });
 
 // ───────────────────────── managing cards ─────────────────────────
@@ -392,6 +496,29 @@ test('Stripe client sends the right requests', async () => {
   assert.equal(cust.headers['Idempotency-Key'], undefined);
 });
 
+test('Stripe client can look a payment up again, by id or by our own id in its metadata', async () => {
+  const s = stripe([
+    { status: 200, body: { id: 'pi_aaaaaa', status: 'processing' } },
+    { status: 200, body: { data: [{ id: 'pi_other1', amount: 2500, status: 'succeeded', metadata: { nestly_payment_id: '8' } }, { id: 'pi_mine11', amount: 2500, status: 'succeeded', metadata: { nestly_payment_id: '9' } }] } },
+    { status: 200, body: { data: [] } },
+  ]);
+  assert.deepEqual(await s.provider.retrievePayment('pi_aaaaaa'), { id: 'pi_aaaaaa', status: 'processing' });
+  assert.deepEqual(await s.provider.findPayment({ customerId: 'cus_123456', paymentId: 9, amountCents: 2500, sinceMs: 1_760_000_000_000 }), { id: 'pi_mine11', status: 'succeeded' });
+  const url = new URL(s.calls[1].url);
+  assert.equal(url.pathname, '/v1/payment_intents');
+  assert.deepEqual([url.searchParams.get('customer'), url.searchParams.get('limit'), url.searchParams.get('created[gte]')], ['cus_123456', '100', '1760000000']);
+  assert.equal(await s.provider.findPayment({ customerId: 'cus_123456', paymentId: 9, amountCents: 2500, sinceMs: 0 }), null);
+  await assert.rejects(stripe([]).provider.retrievePayment('../x'), (e) => e.kind === 'invalid');
+});
+
+test('Stripe client treats "that key is still being processed" as try-again-later, not as a failure', async () => {
+  const s = stripe([{ status: 409, body: { error: { type: 'invalid_request_error', code: 'idempotency_key_in_use', message: 'x' } } }]);
+  await assert.rejects(
+    s.provider.createPayment({ customerId: 'cus_123456', paymentMethodId: 'pm_123456', amountCents: 1000, description: 'x', idempotencyKey: 'k', metadata: {} }),
+    (e) => e instanceof PaymentError && e.kind === 'unavailable',
+  );
+});
+
 test('Stripe client turns failures into the right kind of error', async () => {
   const pay = (s) => s.provider.createPayment({ customerId: 'cus_123456', paymentMethodId: 'pm_123456', amountCents: 1000, description: 'x', idempotencyKey: 'k', metadata: {} });
   const kind = async (promise) => promise.then(() => 'ok', (e) => (e instanceof PaymentError ? `${e.kind}:${e.message}` : `other:${e.message}`));
@@ -447,8 +574,9 @@ test('the page may only reach Stripe when Stripe is the provider', async () => {
   const withStripe = securityHeaders({ stripe: true })['Content-Security-Policy'];
   assert.match(withStripe, /script-src 'self' https:\/\/js\.stripe\.com/);
   assert.match(withStripe, /connect-src 'self' https:\/\/api\.stripe\.com/);
-  assert.match(withStripe, /frame-src https:\/\/js\.stripe\.com https:\/\/hooks\.stripe\.com/);
-  assert.ok(!/unsafe-inline|unsafe-eval|\*(?!\.stripe)/.test(withStripe));
+  assert.match(withStripe, /frame-src https:\/\/js\.stripe\.com .*https:\/\/hooks\.stripe\.com/);
+  assert.ok(!/unsafe-inline|unsafe-eval|(^|\s)\*(\s|;|$)/.test(withStripe), 'no blanket wildcards, only Stripe subdomains');
+  assert.ok(!/https:\/\/\*\.(?!js\.stripe\.com|stripe\.com)/.test(withStripe));
 
   const live = await makeHarness({ payments: stripeProvider({ secretKey: 'sk_test_abc', publishableKey: 'pk_test_abc', fetchImpl: async () => { throw new Error('no network in tests'); } }) });
   try {
@@ -460,6 +588,12 @@ test('the page may only reach Stripe when Stripe is the provider', async () => {
 });
 
 // ───────────────────────── migrations ─────────────────────────
+
+test("on Vercel the page's own policy comes from vercel.json, so it must allow Stripe exactly like the server's", () => {
+  const vercel = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+  const csp = vercel.headers.flatMap((h) => h.headers).find((h) => h.key === 'Content-Security-Policy').value;
+  assert.equal(csp, securityHeaders({ stripe: true })['Content-Security-Policy']);
+});
 
 test('a version-3 database (as deployed before accounts) upgrades to the latest version and every account stays a practice account', async () => {
   const file = `file:${join(mkdtempSync(join(tmpdir(), 'nestly-v3-')), 'v3.db')}`;

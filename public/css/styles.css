@@ -996,3 +996,4 @@ html[data-motion="reduce"] .mock-1, html[data-motion="reduce"] .mock-2 { animati
   .plan-picker { grid-template-columns: 1fr; }
   .gate-card { padding: 20px; }
 }
+#add-card { margin-bottom: 16px; }

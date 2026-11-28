@@ -11,7 +11,7 @@ import { registerRoutes } from './routes.js';
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 // What a real-money account may still reach before it has a card: signing in/out, its own profile, and adding the card.
-const CARD_NOT_NEEDED = /^\/api\/(me|session|config|health|diagnose|notifications|auth\/|payments(\/|$)|cron\/)/;
+const CARD_NOT_NEEDED = /^\/api\/(me|session|config|health|diagnose|notifications|export\.json|auth\/|payments(\/|$)|cron\/)/;
 
 /**
  * Builds the whole app (database, banking engine, HTTP server) without listening,

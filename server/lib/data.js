@@ -141,7 +141,7 @@ export function createData(core) {
 
     return {
       app: 'Nestly',
-      note: 'Practice money only. Amounts are in cents.',
+      note: parent.plan === 'real' ? 'Amounts are in US cents.' : 'Practice money only. Amounts are in cents.',
       exportedAt: nowIso(),
       parent: { name: parent.name, email: parent.email, timezone: parent.timezone, createdAt: parent.created_at, balanceCents: parent.balance_cents, plan: parent.plan },
       // Only what is safe to show on a statement. Full card numbers are never stored here.

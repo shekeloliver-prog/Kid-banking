@@ -157,7 +157,8 @@ always works, one is always declined) and no real network call is made.
 3. Sign up for a **Real money** account and add Stripe's test card `4242 4242 4242 4242` with any future expiry and any 3-digit code.
 
 The page may only talk to Stripe when Stripe is the provider (the content-security policy opens `js.stripe.com`, `api.stripe.com` and
-Stripe's frames only then).
+Stripe's frames only then). On Vercel the page's policy comes from `vercel.json`, which already allows those Stripe addresses (a test keeps the two in step).
+If the card form ever fails to appear, open the browser's developer console: a blocked address will be named in a "Content Security Policy" message.
 
 **Live (real cards) is off by default.** A live key (`sk_live_…`) is ignored, with a warning in the logs, unless you also set
 `ALLOW_LIVE_PAYMENTS=yes`. That switch exists on purpose. Please read the next section before using it.
@@ -165,8 +166,10 @@ Stripe's frames only then).
 ### What is and isn't built
 
 Built: card on file via Stripe's secure form, card top-ups that credit the parent's balance, per-charge and daily limits, rate limits on card
-attempts, safe handling of timeouts and crashes (every charge is recorded as pending first with its own idempotency key, then settled, and is
-credited at most once), card management, and data export/deletion that cover cards.
+attempts, card management, and data export/deletion that cover cards. Timeouts and crashes are handled safely: every charge is recorded as
+pending first with its own idempotency key; if the answer is lost, the payment is *looked up* at Stripe (by its id or by Nestly's id in its
+metadata) rather than charged again, an in-flight payment is simply asked about later, and one that never reached Stripe is closed as failed after
+10 minutes. The balance is credited at most once per payment.
 
 **Not built, and needed before real people's real money:**
 - **Cash-out.** There is no way to pay money out to a bank account or refund a top-up from inside Nestly. Anything left in an account stays in Nestly.
