@@ -1,5 +1,6 @@
 import { createApp } from './app.js';
 import { databaseFromEnv, trustProxyFromEnv } from './config.js';
+import { paymentsFromEnv } from './lib/payments.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -16,7 +17,7 @@ if (!db) {
 const port = Number(process.env.PORT) || 3000;
 const host = process.env.HOST || '0.0.0.0';
 
-const app = createApp({ dbUrl: db.url, authToken: db.authToken, trustProxy: trustProxyFromEnv(process.env) });
+const app = createApp({ dbUrl: db.url, authToken: db.authToken, trustProxy: trustProxyFromEnv(process.env), payments: paymentsFromEnv(process.env) });
 app.startJobs();
 app.server.listen(port, host, () => {
   console.log(`\n  Nestly is running${demo ? ' (demo data)' : ''}\n  → http://localhost:${port}\n`);

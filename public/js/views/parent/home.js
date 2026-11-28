@@ -3,6 +3,7 @@ import { icon } from '../../icons.js';
 import { api } from '../../api.js';
 import { defineView } from '../../view.js';
 import { state } from '../../shell.js';
+import { isReal } from '../../plan.js';
 import { money, greeting } from '../../format.js';
 import { activityList, emptyState, countUp } from '../../ui.js';
 import { kidCard, requestItem, choreClaimItem, addFundsDialog, moneyDialog, addKidDialog } from './parts.js';
@@ -24,7 +25,7 @@ export function kidGrid(d, refresh) {
 function onboarding(d, refresh) {
   const o = d.onboarding;
   const steps = [
-    ['funds', 'Add practice funds', 'Fill your balance with play money.', () => addFundsDialog({ balanceCents: d.balanceCents, onDone: refresh })],
+    ['funds', isReal(state.user) ? 'Add money' : 'Add practice funds', isReal(state.user) ? 'Top up your balance with your card.' : 'Fill your balance with play money.', () => addFundsDialog({ balanceCents: d.balanceCents, onDone: refresh })],
     ['kid', 'Add your kid', 'Give them a login and an avatar.', () => addKidDialog({ onDone: (id) => (location.hash = `#/kids/${id}`) })],
     ['allowance', 'Set an allowance', 'Pay on a schedule, automatically.', () => (d.kids[0] ? (location.hash = `#/kids/${d.kids[0].id}`) : addKidDialog({ onDone: (id) => (location.hash = `#/kids/${id}`) }))],
     ['chore', 'Give a chore', 'Let them earn a little for helping out.', () => (location.hash = '#/chores')],

@@ -136,7 +136,7 @@ function deleteAccountDialog(user) {
   const pw = passwordField({ label: 'Your password', autofocus: true });
   confirmModal({
     title: 'Delete your account?',
-    text: `This permanently deletes ${user.name}'s family account, every kid account, and all of their goals, chores, lessons and history. It can't be undone. Download your data first if you want a copy.`,
+    text: `This permanently deletes ${user.name}'s family account, every kid account, and all of their goals, chores, lessons and history.${user.plan === 'real' ? ' Your saved cards are removed too, and any money still in the account is lost because Nestly can’t pay money out yet.' : ''} It can't be undone. Download your data first if you want a copy.`,
     extra: pw.el,
     confirmLabel: 'Delete everything',
     onConfirm: async () => {

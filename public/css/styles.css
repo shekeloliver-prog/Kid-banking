@@ -964,3 +964,35 @@ html[data-motion="reduce"] .mock-1, html[data-motion="reduce"] .mock-2 { animati
   .cheer-card > .btn, .cheer-card > .pill { margin-left: 46px; }
   .rule-edit .num { display: none; }
 }
+
+/* ───────── 12. account types and cards ───────── */
+.plan-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.plan-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px; text-align: left; border-radius: var(--r); border: 2px solid var(--border);
+  background: var(--surface); color: var(--text); font: inherit; cursor: pointer; transition: border-color 0.12s, background 0.12s;
+}
+.plan-card:hover:not(:disabled) { border-color: var(--primary); }
+.plan-card[aria-checked="true"] { border-color: var(--primary); background: var(--primary-soft); }
+.plan-card:disabled { opacity: 0.6; cursor: not-allowed; }
+.plan-card .e { font-size: 1.5rem; line-height: 1; }
+.plan-card b { font-size: 1rem; }
+.plan-card span:last-child { font-size: 0.8125rem; color: var(--text-2); line-height: 1.4; }
+.check { display: flex; gap: 10px; align-items: flex-start; font-size: 0.9375rem; cursor: pointer; }
+.check input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--primary); flex: none; }
+.demo-card {
+  display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 14px 16px; border-radius: var(--r); border: 2px solid var(--border);
+  background: var(--surface); color: var(--text); font: inherit; cursor: pointer;
+}
+.demo-card:hover { border-color: var(--primary); }
+.demo-card .e { font-size: 1.5rem; }
+.demo-card b { display: block; }
+.demo-card span:not(.e) { font-size: 0.8125rem; color: var(--muted); }
+.stripe-mount { min-height: 120px; }
+.plain-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; color: var(--text-2); }
+.gate { min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); }
+.gate-card { width: min(520px, 100%); display: flex; flex-direction: column; gap: 18px; padding: 28px; }
+.gate-foot { display: flex; justify-content: flex-end; border-top: 1px solid var(--border); padding-top: 12px; }
+@media (max-width: 560px) {
+  .plan-picker { grid-template-columns: 1fr; }
+  .gate-card { padding: 20px; }
+}
