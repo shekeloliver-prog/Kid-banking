@@ -12,8 +12,8 @@ import { randomUUID } from 'node:crypto';
 import { HttpError, money } from './util.js';
 
 export const MIN_CHARGE_CENTS = 500;
-export const MAX_CHARGE_CENTS = 50_000;
-export const DAILY_CHARGE_CAP_CENTS = 100_000;
+export const MAX_CHARGE_CENTS = 100_000; // $1,000 per top-up
+export const DAILY_CHARGE_CAP_CENTS = 200_000; // $2,000 per 24 hours
 export const MAX_CARDS = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PENDING_SETTLE_AFTER_MS = 20_000;

@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { passwordField, textField } from '../ui.js';
 import { state } from '../shell.js';
 import { modeNote } from '../plan.js';
+import { moneyCompact } from '../format.js';
 
 /** Login / sign-up screen. Calls onAuthed({user, unread, pending}) after success. */
 export function renderAuth({ onAuthed, notice }) {
@@ -44,6 +45,12 @@ export function renderAuth({ onAuthed, notice }) {
     h('section', { class: 'auth-panel' }, panel),
   );
 
+  /** "$5–$1,000 at a time", from the server's own limits so this text can't drift from them. */
+  const limitsText = () => {
+    const l = state.config?.limits;
+    return l ? `${moneyCompact(l.minChargeCents)}–${moneyCompact(l.maxChargeCents)} at a time` : 'money at a time';
+  };
+
   /** Free practice vs real money. Real money is only offered where card payments are set up; the choice can't be changed later. */
   function planPicker() {
     const option = (value, emoji, title, text, disabled = false) => {
@@ -62,7 +69,7 @@ export function renderAuth({ onAuthed, notice }) {
       real
         ? h('div', { class: 'banner' }, icon('info', 20), h('div', null,
             h('b', null, 'How real-money accounts work. '),
-            'You add your card to a secure form from our payment provider (Nestly never sees or stores your card number), then add $5–$500 at a time to your family balance. Kids’ spending is recorded in Nestly. Nestly can’t pay money out to a bank account yet, so only add what you plan to use. ',
+            `You add your card to a secure form from our payment provider (Nestly never sees or stores your card number), then add ${limitsText()} to your family balance. Kids’ spending is recorded in Nestly. Nestly can’t pay money out to a bank account yet, so only add what you plan to use. `,
             modeNote(state.config)))
         : null,
       real

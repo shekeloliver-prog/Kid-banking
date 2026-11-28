@@ -42,7 +42,7 @@ other kind, create a separate account.
 | --- | --- | --- |
 | Money | Play money | Real dollars added by card |
 | Card | Not needed | **Required**: saved before the app can be used (kids wait for their parent) |
-| Adding money | "Add practice funds" (free) | "Add money": $5–$500 per top-up, up to $1,000 per 24 hours |
+| Adding money | "Add practice funds" (free) | "Add money": $5–$1,000 per top-up, up to $2,000 per 24 hours |
 | Everything else (allowances, chores, goals, lessons…) | ✅ | ✅ |
 
 Card numbers never touch this server. They are typed into the payment provider's own secure form (Stripe), and Nestly stores only
