@@ -1,6 +1,6 @@
 import { h, setBusy } from './dom.js';
 import { icon } from './icons.js';
-import { money, parseMoney, dayLabel, timeOnly, CATEGORY, CATEGORY_LABEL, moneyCompact, formatDay, AVATARS, COLORS } from './format.js';
+import { money, parseMoney, dayLabel, timeOnly, CATEGORY, CATEGORY_LABEL, moneyCompact, formatDay, AVATARS, PREMIUM_AVATARS, COLORS } from './format.js';
 
 // Either the device asks for less motion, or the person turned on "Reduce motion" in Nestly's settings.
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduce';
@@ -480,8 +480,11 @@ export function badgeShelf(badges, { compact = false } = {}) {
 
 // ───────────────────────── avatar + colour picker ─────────────────────────
 
-/** Avatar and colour choosers with a live preview. `get()` returns { avatar, color }. */
-export function identityPicker({ avatar: initialAvatar, color: initialColor, name = '', caption = 'This is how you’ll look in Nestly' }) {
+/**
+ * Avatar and colour choosers with a live preview. `get()` returns { avatar, color }.
+ * `level` is how far a kid has got: extra avatars above it show a lock and their level (parents pass nothing: every avatar is open).
+ */
+export function identityPicker({ avatar: initialAvatar, color: initialColor, name = '', caption = 'This is how you’ll look in Nestly', level = Infinity }) {
   let av = initialAvatar;
   let color = initialColor;
   const preview = h('div', { class: 'preview', dataset: { color } }, h('span'), h('div', null, h('b', { style: { fontSize: '1.0625rem' } }, name), h('div', { class: 'small muted' }, caption)));
@@ -489,12 +492,24 @@ export function identityPicker({ avatar: initialAvatar, color: initialColor, nam
     preview.dataset.color = color;
     preview.firstChild.replaceWith(avatar({ avatar: av, color }, 'lg'));
   };
-  const avatars = pickerGrid({ items: AVATARS, value: av, className: 'emoji-grid', label: 'Avatar', render: (a) => h('button', { class: 'emoji-btn', 'aria-label': `Avatar ${a}` }, a), onPick: (a) => { av = a; draw(); } });
+  const need = new Map(PREMIUM_AVATARS);
+  const anyLocked = PREMIUM_AVATARS.some(([, n]) => n > level);
+  const avatars = pickerGrid({
+    items: [...AVATARS, ...PREMIUM_AVATARS.map(([a]) => a)],
+    value: av,
+    className: 'emoji-grid',
+    label: 'Avatar',
+    render: (a) => {
+      const locked = (need.get(a) ?? 1) > level;
+      return h('button', { class: `emoji-btn ${locked ? 'locked' : ''}`, disabled: locked, title: locked ? `Unlocks at level ${need.get(a)}` : undefined, 'aria-label': locked ? `Avatar ${a}, unlocks at level ${need.get(a)}` : `Avatar ${a}` }, a, locked ? h('span', { class: 'lock', 'aria-hidden': 'true' }, `Lv ${need.get(a)}`) : null);
+    },
+    onPick: (a) => { av = a; draw(); },
+  });
   const colors = pickerGrid({ items: COLORS, value: color, className: 'swatches', label: 'Color', render: (c) => h('button', { class: 'swatch', dataset: { color: c }, 'aria-label': c }), onPick: (c) => { color = c; draw(); } });
   draw();
   return {
     get: () => ({ avatar: av, color }),
-    nodes: [preview, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Pick an avatar'), avatars.el), h('div', { class: 'field' }, h('span', { class: 'label' }, 'Favorite color'), colors.el)],
+    nodes: [preview, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Pick an avatar'), avatars.el, anyLocked ? h('div', { class: 'hint' }, 'Level up by doing chores, lessons and quests to unlock more avatars.') : null), h('div', { class: 'field' }, h('span', { class: 'label' }, 'Favorite color'), colors.el)],
   };
 }
 

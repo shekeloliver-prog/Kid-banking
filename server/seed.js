@@ -8,6 +8,7 @@ import { openDb } from './lib/db.js';
 import { createBank } from './lib/bank.js';
 import { hashPassword } from './lib/auth.js';
 import { LESSONS } from './lib/lessons.js';
+import { dateInZone, addDays } from './lib/dates.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dbPath = join(root, 'data', 'demo.db');
@@ -43,7 +44,7 @@ const catChore = await bank.createChore(parent.id, mia, { title: 'Feed the cat',
 const trashChore = await bank.createChore(parent.id, mia, { title: 'Take out the trash', emoji: '🗑️', rewardCents: 300, repeat: 'weekly' });
 const lawnChore = await bank.createChore(parent.id, leo, { title: 'Mow the lawn', emoji: '🌱', rewardCents: 800, repeat: 'weekly' });
 const roomChore = await bank.createChore(parent.id, leo, { title: 'Clean your room', emoji: '🛏️', rewardCents: 500, repeat: 'once' });
-await bank.createChore(parent.id, leo, { title: 'Wash the car', emoji: '🚗', rewardCents: 600, repeat: 'once' });
+await bank.createChore(parent.id, leo, { title: 'Wash the car', emoji: '🚗', rewardCents: 600, repeat: 'once', dueDate: addDays(dateInZone(new Date(realNow), zone), 2) });
 const doChore = async (kidId, choreId) => {
   const claimId = await bank.claimChore(kidId, choreId);
   await bank.decideClaim(parent.id, claimId, true, null);

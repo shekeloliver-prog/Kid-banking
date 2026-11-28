@@ -997,3 +997,49 @@ html[data-motion="reduce"] .mock-1, html[data-motion="reduce"] .mock-2 { animati
   .gate-card { padding: 20px; }
 }
 #add-card { margin-bottom: 16px; }
+
+/* ───────── 13. levels, quests, recap, safety, chore ideas ───────── */
+.emoji-btn { position: relative; }
+.emoji-btn.locked { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.7); }
+.emoji-btn .lock { position: absolute; left: 50%; bottom: 1px; translate: -50% 0; font-size: 0.5625rem; font-weight: 800; background: var(--text); color: var(--bg); border-radius: 6px; padding: 0 4px; line-height: 1.4; }
+
+.level-card { display: flex; align-items: center; gap: 16px; background: linear-gradient(135deg, var(--a-soft, var(--primary-soft)), var(--surface)); }
+.level-badge { flex: none; width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; font-size: 2rem; background: var(--surface); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--a-solid, var(--primary)) 40%, transparent); }
+.link-btn { background: none; border: 0; padding: 0; margin-top: 8px; color: var(--primary); font: inherit; font-weight: 700; font-size: 0.875rem; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.xp-rules { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.xp-rules li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--r); background: var(--surface-2); border: 1px solid var(--border); }
+.xp-rules .e { font-size: 1.375rem; }
+.xp-rules b { color: var(--pos); }
+.quest { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.quest.done { background: color-mix(in srgb, var(--pos) 8%, var(--surface)); border-color: color-mix(in srgb, var(--pos) 30%, var(--border)); }
+.quest-emoji { flex: none; font-size: 1.75rem; line-height: 1; }
+.quest .meter { margin-top: 8px; }
+
+.delta { display: block; font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+.delta.up { color: var(--pos); }
+.delta.down { color: var(--text-2); }
+.recap-rows { display: flex; flex-direction: column; }
+.recap-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 0.9375rem; }
+.recap-row:first-child { border-top: 0; }
+.recap-row .e { font-size: 1.25rem; width: 28px; text-align: center; }
+.recap-row b { font-variant-numeric: tabular-nums; }
+
+.steps-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 12px; color: var(--text-2); }
+.secret-key { margin: 8px 0 6px; padding: 12px 14px; border-radius: var(--r); background: var(--bg-soft); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.0625rem; letter-spacing: 0.06em; font-weight: 700; color: var(--text); word-break: break-all; user-select: all; }
+.recovery-codes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.recovery-codes li { padding: 10px 12px; text-align: center; border-radius: var(--r); background: var(--bg-soft); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; letter-spacing: 0.08em; user-select: all; }
+.kid-login { flex-wrap: wrap; }
+.kid-login .cluster { margin-left: auto; }
+
+.idea-box { border: 1px dashed var(--border-strong); border-radius: var(--r); padding: 10px 14px; background: var(--surface-2); }
+.idea-box > summary { cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 0.9375rem; list-style: none; }
+.idea-box > summary::-webkit-details-marker { display: none; }
+.idea-box[open] > summary { margin-bottom: 12px; }
+
+@media (max-width: 560px) {
+  .level-card { gap: 12px; }
+  .level-badge { width: 52px; height: 52px; font-size: 1.625rem; border-radius: 16px; }
+  .quest { padding: 12px; gap: 10px; }
+  .kid-login .cluster { margin-left: 0; width: 100%; }
+  .kid-login .cluster .btn { flex: 1; }
+}

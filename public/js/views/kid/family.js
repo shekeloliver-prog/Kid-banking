@@ -1,8 +1,8 @@
 import { h, setBusy } from '../../dom.js';
 import { icon } from '../../icons.js';
 import { api } from '../../api.js';
-import { meter, pill, toast } from '../../ui.js';
-import { timeAgo } from '../../format.js';
+import { meter, pill, toast, openModal } from '../../ui.js';
+import { timeAgo, money, weekRange, formatDay } from '../../format.js';
 
 /** Cheers from a parent, with a one-tap thank-you. Shows nothing when there are none. */
 export function cheersSection(d, onChange) {
@@ -59,3 +59,77 @@ export function rulesCard(d) {
     h('p', { class: 'tiny muted' }, `Set by ${d.parentName}`),
   );
 }
+
+// ───────────────────────── levels, quests, my week ─────────────────────────
+
+/** "How do I earn XP?" — never a mystery. */
+export async function xpRulesDialog() {
+  let p;
+  try {
+    p = await api.get('/kid/progress');
+  } catch (e) {
+    return toast(e.message, { tone: 'error' });
+  }
+  openModal({
+    title: 'How to earn XP',
+    subtitle: 'XP raises your level. Higher levels unlock new avatars.',
+    body: h('div', { class: 'stack' },
+      h('ul', { class: 'xp-rules' }, p.xpRules.map((r) => h('li', null, h('span', { class: 'e', 'aria-hidden': 'true' }, r.emoji), h('span', { class: 'grow' }, r.text), h('b', null, `+${r.xp}`)))),
+      h('p', { class: 'small muted' }, 'XP is never taken away, and nothing here touches your money.')),
+  });
+}
+
+/** Your level, a bar toward the next one, and a way to see how XP works. */
+export function levelCard(p) {
+  const next = p.next;
+  return h(
+    'section',
+    { class: 'card level-card' },
+    h('div', { class: 'level-badge', 'aria-hidden': 'true' }, p.emoji),
+    h('div', { class: 'grow' },
+      h('div', { class: 'row-title', style: { fontWeight: 800, fontSize: '1.125rem' } }, `Level ${p.level} · ${p.name}`),
+      next
+        ? meter({ label: `${p.xp} XP`, value: p.intoLevel, max: p.span, textRight: `${next.xpToGo} to ${next.emoji} ${next.name}`, tone: 'pos' })
+        : h('p', { class: 'small muted' }, `${p.xp} XP. You reached the top level!`),
+      h('button', { class: 'link-btn', type: 'button', onClick: xpRulesDialog }, 'How do I earn XP?')),
+  );
+}
+
+/** This week's three quests with progress. */
+export function questsSection(p) {
+  return h(
+    'section',
+    null,
+    h('div', { class: 'section-head' }, h('h2', null, 'Weekly quests ⚡'), h('span', { class: 'small muted' }, `${p.questsDone} of ${p.quests.length} done · until ${formatDay(p.weekEnds, { weekday: 'short', month: 'short', day: 'numeric' })}`)),
+    h('div', { class: 'stack-sm' }, p.quests.map((x) =>
+      h('div', { class: `card quest ${x.done ? 'done' : ''}` },
+        h('span', { class: 'quest-emoji', 'aria-hidden': 'true' }, x.done ? '✅' : x.emoji),
+        h('div', { class: 'grow' },
+          h('div', { class: 'row-title' }, x.title),
+          h('div', { class: 'row-sub' }, x.text),
+          x.target > 1 ? meter({ label: '', value: x.count, max: x.target, textRight: `${x.count} / ${x.target}`, tone: x.done ? 'pos' : '' }) : null),
+        h('span', { class: 'pill pill-primary' }, '+30 XP')))),
+  );
+}
+
+/** A short look back at the week so far. */
+export function weekCard(recap) {
+  const w = recap.week;
+  const stats = [
+    w.choresDone ? ['🧹', `${w.choresDone} chore${w.choresDone === 1 ? '' : 's'}`] : null,
+    w.savedCents > 0 ? ['🐷', `${money(w.savedCents)} saved`] : null,
+    w.lessonsPassed ? ['💡', `${w.lessonsPassed} lesson${w.lessonsPassed === 1 ? '' : 's'}`] : null,
+    w.questsDone ? ['⚡', `${w.questsDone} quest${w.questsDone === 1 ? '' : 's'}`] : null,
+  ].filter(Boolean);
+  return h(
+    'section',
+    { class: 'card' },
+    h('div', { class: 'section-head', style: { marginBottom: '10px' } }, h('h2', null, 'My week'), h('span', { class: 'small muted' }, weekRange(recap.weekStart, recap.weekEnd))),
+    stats.length
+      ? h('div', { class: 'cluster' }, stats.map(([e, t]) => h('span', { class: 'pill pill-primary' }, `${e} ${t}`)))
+      : h('p', { class: 'small muted' }, 'A fresh week. Do a chore, a lesson or a quest to get started!'),
+    recap.highlights.length ? h('ul', { class: 'plain-list', style: { marginTop: '10px' } }, recap.highlights.slice(0, 3).map((t) => h('li', null, t))) : null,
+  );
+}
+
+

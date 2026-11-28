@@ -3,7 +3,7 @@ import { api } from './api.js';
 import { state, setCounts, buildParentShell, buildKidShell, clearStateListeners } from './shell.js';
 import { renderAuth } from './views/auth.js';
 import { renderCardGate } from './views/card-gate.js';
-import { toast } from './ui.js';
+import { toast, confetti } from './ui.js';
 import { applyTheme } from './theme.js';
 import { parentRoutes } from './views/parent/index.js';
 import { kidRoutes } from './views/kid/index.js';
@@ -102,7 +102,10 @@ async function poll() {
     if (me.unread > before) {
       const { items } = await api.get('/notifications');
       const latest = items.find((n) => !n.read);
-      if (latest) toast(latest.title, { emoji: latest.icon });
+      if (latest) {
+        toast(latest.title, { emoji: latest.icon });
+        if (/^(Level up|Quest complete|New badge)/.test(latest.title)) confetti();
+      }
       // Don't reload the page under someone who has a dialog open, active filters or a half-filled card form, or is typing in a box.
       const typing = document.activeElement?.matches?.('input, textarea, select') ?? false;
       if (current?.view?.autoRefresh && !typing && !document.querySelector('dialog[open], [data-keep="true"]')) current.view.refresh({ silent: true });

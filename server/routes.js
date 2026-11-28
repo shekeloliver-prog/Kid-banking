@@ -4,6 +4,7 @@ import { CHORE_EMOJI, REPEATS, MIN_REWARD_CENTS, MAX_REWARD_CENTS } from './lib/
 import { INSIGHT_RANGES, activityCsv } from './lib/insights.js';
 import { KUDOS_EMOJI, MAX_RULES } from './lib/family.js';
 import { MAX_WEEKS_BACK } from './lib/recap.js';
+import { XP_RULES } from './lib/progress.js';
 import { MIN_CHARGE_CENTS, MAX_CHARGE_CENTS, DAILY_CHARGE_CAP_CENTS, MAX_CARDS } from './lib/payments.js';
 import { RawResponse } from './lib/http.js';
 import { hashPassword, verifyPassword, burnPasswordCheck, createSession, destroySession, destroyUserSessions, purgeExpiredSessions, listSessions, revokeSession, deviceLabel, AttemptLimiter } from './lib/auth.js';
@@ -488,6 +489,8 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     return bank.familyRecap(ctx.user.id, weeks);
   });
   get('/api/kid/recap', 'kid', (ctx) => bank.kidRecap(ctx.user.id));
+  // Level, XP and this week's quests, plus what earns XP (for the "how do I earn XP?" screen and the avatar picker).
+  get('/api/kid/progress', 'kid', async (ctx) => ({ ...(await bank.evaluate(ctx.user.id)).snapshot, xpRules: XP_RULES }));
 
   // ───────────── parent: cheers + house rules ─────────────
   post('/api/kids/:id/cheers', 'parent', async (ctx) => ({

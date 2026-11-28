@@ -45,6 +45,17 @@ function onboarding(d, refresh) {
   );
 }
 
+/** A few highlights from this week, filled in after the page appears (so it never slows Home down). */
+function weekPeek() {
+  const body = h('p', { class: 'small muted' }, 'Loading…');
+  const card = h('section', { class: 'card' }, h('div', { class: 'section-head', style: { marginBottom: '10px' } }, h('h2', null, 'This week'), h('a', { class: 'link', href: '#/recap' }, 'Full recap', icon('right', 16))), body);
+  api
+    .get('/recap')
+    .then((r) => body.replaceWith(r.highlights.length ? h('ul', { class: 'plain-list' }, r.highlights.slice(0, 3).map((t) => h('li', null, t))) : h('p', { class: 'small muted' }, 'A quiet start to the week. Highlights show up as your kids get things done.')))
+    .catch(() => card.remove());
+  return card;
+}
+
 export const homeView = defineView({
   title: 'Home',
   autoRefresh: true,
@@ -81,6 +92,7 @@ export const homeView = defineView({
         stat('target', 'In savings goals', money(d.totals.kidsSavedCents), 'saved for the good stuff'),
         stat('trend', 'Spent this week', money(d.totals.spent7dCents), 'last 7 days'),
       ),
+      d.kids.length ? weekPeek() : null,
       d.pendingRequests.length || d.pendingChores.length
         ? h(
             'section',

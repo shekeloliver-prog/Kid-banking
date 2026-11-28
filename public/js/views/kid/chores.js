@@ -2,7 +2,7 @@ import { h, setBusy } from '../../dom.js';
 import { icon } from '../../icons.js';
 import { api } from '../../api.js';
 import { defineView } from '../../view.js';
-import { money, REPEAT_LABEL, timeAgo } from '../../format.js';
+import { money, REPEAT_LABEL, timeAgo, formatDay } from '../../format.js';
 import { pill, emptyState, toast } from '../../ui.js';
 
 /** One chore as a big friendly card with the right action for where it's at. */
@@ -35,7 +35,7 @@ export function choreCard(c, { parentName, onChange }) {
     'article',
     { class: `chore-card is-${c.state}` },
     h('div', { class: 'e', 'aria-hidden': 'true' }, c.emoji),
-    h('div', { class: 'grow' }, h('div', { class: 'row-title', style: { fontSize: '1.0625rem', fontWeight: 800 } }, c.title), h('div', { class: 'row-sub' }, `${money(c.rewardCents)} · ${REPEAT_LABEL[c.repeat]}`), c.state !== 'available' ? h('div', { class: 'small', style: { marginTop: '4px', fontWeight: 600 } }, c.reason) : null),
+    h('div', { class: 'grow' }, h('div', { class: 'row-title', style: { fontSize: '1.0625rem', fontWeight: 800 } }, c.title), h('div', { class: 'row-sub' }, `${money(c.rewardCents)} · ${REPEAT_LABEL[c.repeat]}`), c.state !== 'available' ? h('div', { class: 'small', style: { marginTop: '4px', fontWeight: 600 } }, c.reason) : null, c.dueDate && c.state === 'available' ? h('div', { style: { marginTop: '6px' } }, pill(c.overdue ? 'Overdue' : c.dueToday ? 'Due today' : `Due ${formatDay(c.dueDate)}`, c.overdue ? 'neg' : 'warn', 'calendar')) : null),
     c.state === 'available' ? claim : c.state === 'pending' ? undo : pill('Done', 'pos', 'check'),
   );
 }

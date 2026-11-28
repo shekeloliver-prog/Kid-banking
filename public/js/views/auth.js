@@ -45,6 +45,45 @@ export function renderAuth({ onAuthed, notice }) {
     h('section', { class: 'auth-panel' }, panel),
   );
 
+  /** The second step of a two-factor login: a code from the authenticator app, or a recovery code. */
+  function twoFactorStep(ticket, { recovery = false, message = null } = {}) {
+    const code = textField({
+      label: recovery ? 'Recovery code' : 'Authenticator code',
+      hint: recovery ? 'One of the codes you saved when you turned on two-factor. Each works once.' : 'The 6 digits your authenticator app shows right now.',
+      placeholder: recovery ? 'ABCDE-FGHIJ' : '123 456',
+      autocomplete: 'one-time-code',
+      inputmode: recovery ? 'text' : 'numeric',
+      maxlength: 24,
+      autofocus: true,
+    });
+    const error = h('div', { class: 'form-error', role: 'alert', hidden: !message }, message ? [icon('info', 18), h('span', null, message)] : []);
+    const submit = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'submit' }, 'Verify and log in');
+    const form = h('form', { class: 'stack', novalidate: true }, error, code.el, submit);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      error.hidden = true;
+      setBusy(submit, true);
+      try {
+        const result = await api.post('/auth/2fa', { ticket, code: code.input.value });
+        onAuthed({ ...result, pending: 0 });
+      } catch (err) {
+        if (err.code === 'ticket_expired') return draw(); // timed out or out of tries: back to the password step
+        error.replaceChildren(icon('info', 18), h('span', null, err.message));
+        error.hidden = false;
+        setBusy(submit, false);
+        code.input.select();
+      }
+    });
+    panel.replaceChildren(
+      h('div', { class: 'brand auth-mobile-brand' }),
+      h('h2', null, 'Two-step check'),
+      h('p', { class: 'sub' }, 'Your account is protected with two-factor sign-in.'),
+      form,
+      h('p', { class: 'auth-foot' }, h('button', { type: 'button', onClick: () => twoFactorStep(ticket, { recovery: !recovery }) }, recovery ? 'Use my authenticator app instead' : 'Lost your phone? Use a recovery code')),
+      h('p', { class: 'auth-foot' }, h('button', { type: 'button', onClick: () => draw() }, 'Back to log in')),
+    );
+  }
+
   /** "$5–$1,000 at a time", from the server's own limits so this text can't drift from them. */
   const limitsText = () => {
     const l = state.config?.limits;
@@ -129,6 +168,8 @@ export function renderAuth({ onAuthed, notice }) {
         const result = isSignup
           ? await api.post('/auth/register', { name: name.input.value, email: id.input.value, password: pw.input.value, timezone: tz, plan, agree: plan === 'real' ? agreed : undefined })
           : await api.post('/auth/login', { role, identifier: id.input.value, password: pw.input.value });
+        // A parent with two-factor on gets a ticket instead of a session: ask for the code next.
+        if (result.needsTwoFactor) return twoFactorStep(result.ticket);
         onAuthed({ ...result, pending: 0 });
       } catch (err) {
         showError(err.message);

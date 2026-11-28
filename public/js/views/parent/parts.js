@@ -4,7 +4,7 @@ import { api } from '../../api.js';
 import { avatar, pill, meter, formModal, confirmModal, moneyField, textField, passwordField, pickerGrid, toast, banner } from '../../ui.js';
 import { state } from '../../shell.js';
 import { isReal, modeNote, cardLabel } from '../../plan.js';
-import { money, moneyCompact, describeAllowance, timeAgo, AVATARS, COLORS, formatDay, CHORE_EMOJI, REPEAT_LABEL, KUDOS_EMOJI, CHEER_IDEAS } from '../../format.js';
+import { money, moneyCompact, describeAllowance, timeAgo, AVATARS, PREMIUM_AVATARS, COLORS, formatDay, CHORE_EMOJI, REPEAT_LABEL, KUDOS_EMOJI, CHEER_IDEAS, CHORE_TEMPLATES, localYmd } from '../../format.js';
 
 // ───────────────────────── dialogs ─────────────────────────
 
@@ -95,7 +95,7 @@ function kidIdentityFields(initial = {}) {
     preview.querySelector('b').textContent = name.input.value.trim() || 'Your kid';
   };
   const avatars = pickerGrid({
-    items: AVATARS,
+    items: [...AVATARS, ...PREMIUM_AVATARS.map(([a]) => a)], // a parent can give any avatar, including the ones kids unlock
     value: av,
     className: 'emoji-grid',
     label: 'Avatar',
@@ -275,34 +275,126 @@ export function requestHistoryRow(req) {
 
 
 /** Add a chore (pick a kid) or edit one (kid is fixed). */
+/** Pick one or more kids (tap to toggle). `selected` is a Set of kid ids that is updated in place. */
+function kidMultiPicker(kids, selected, onChange) {
+  const buttons = kids.map((k) => {
+    const b = h('button', { type: 'button', class: 'kid-pick', dataset: { color: k.color }, 'aria-pressed': String(selected.has(k.id)) }, avatar(k, 'xs'), k.name);
+    b.addEventListener('click', () => {
+      if (selected.has(k.id)) selected.delete(k.id);
+      else selected.add(k.id);
+      b.setAttribute('aria-pressed', String(selected.has(k.id)));
+      onChange();
+    });
+    return b;
+  });
+  return h('div', { class: 'field' }, h('span', { class: 'label' }, 'Who is it for?'), h('div', { class: 'picker-kids' }, buttons), kids.length > 1 ? h('div', { class: 'hint' }, 'Pick one or more kids. Each gets their own copy.') : null);
+}
+
 export function choreDialog({ kids, chore = null, kidId = null, onDone }) {
   const editing = !!chore;
-  let kid = editing ? kids.find((k) => k.id === chore.kidId) : kids.find((k) => k.id === kidId) ?? (kids.length === 1 ? kids[0] : null);
-  const picker = !editing && kids.length > 1 ? kidPicker(kids, kid?.id, (k) => { kid = k; modal.el.dataset.color = k.color; }) : null;
+  const selected = new Set(editing ? [chore.kidId] : kidId ? [kidId] : kids.length === 1 ? [kids[0].id] : []);
+  const accent = () => kids.find((k) => selected.has(k.id))?.color;
+  const syncAccent = () => {
+    if (modal && accent()) modal.el.dataset.color = accent();
+  };
+  const picker = !editing && kids.length > 1 ? kidMultiPicker(kids, selected, syncAccent) : null;
   const title = textField({ label: 'What needs doing?', placeholder: 'e.g. Take out the trash', value: chore?.title ?? '', maxlength: 60, autofocus: !picker });
   let emoji = chore?.emoji ?? CHORE_EMOJI[0];
-  const emojis = pickerGrid({ items: CHORE_EMOJI, value: emoji, className: 'emoji-grid', label: 'Icon', render: (e) => h('button', { class: 'emoji-btn', 'aria-label': e }, e), onPick: (e) => (emoji = e) });
+  const emojiHost = h('div');
+  const drawEmojis = () => emojiHost.replaceChildren(pickerGrid({ items: CHORE_EMOJI, value: emoji, className: 'emoji-grid', label: 'Icon', render: (e) => h('button', { class: 'emoji-btn', 'aria-label': e }, e), onPick: (e) => (emoji = e) }).el);
+  drawEmojis();
   const reward = moneyField({ label: 'Reward', value: chore?.rewardCents ?? 0, quick: [100, 200, 500, 1000], autofocus: false });
   let repeat = chore?.repeat ?? 'once';
-  const seg = h('div', { class: 'seg seg-full', role: 'group', 'aria-label': 'How often' }, ['once', 'daily', 'weekly'].map((r) => h('button', { type: 'button', 'aria-pressed': String(repeat === r), onClick: (e) => { repeat = r; [...e.currentTarget.parentNode.children].forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget))); } }, REPEAT_LABEL[r])));
+  const seg = h('div', { class: 'seg seg-full', role: 'group', 'aria-label': 'How often' });
+  const dueInput = h('input', { class: 'input', id: 'chore-due', type: 'date', value: chore?.dueDate ?? '', min: localYmd(new Date()) });
+  const dueField = h('div', { class: 'field' }, h('label', { for: 'chore-due' }, 'Due date (optional)'), dueInput, h('div', { class: 'hint' }, 'Your kid gets a reminder that day, and you hear if it slips.'));
+  const drawRepeat = () => {
+    seg.replaceChildren(...['once', 'daily', 'weekly'].map((r) => h('button', { type: 'button', 'aria-pressed': String(repeat === r), onClick: () => { repeat = r; drawRepeat(); } }, REPEAT_LABEL[r])));
+    dueField.hidden = repeat !== 'once'; // only one-off chores have a due date
+  };
+  drawRepeat();
+
+  // Starter ideas by age: tap one to fill in the form.
+  let ageIdx = 1;
+  const ideas = h('div', { class: 'stack-sm' });
+  const drawIdeas = () => {
+    ideas.replaceChildren(
+      h('div', { class: 'seg seg-full', role: 'group', 'aria-label': 'Age' }, CHORE_TEMPLATES.map((g, i) => h('button', { type: 'button', 'aria-pressed': String(i === ageIdx), onClick: () => { ageIdx = i; drawIdeas(); } }, g.age))),
+      h('div', { class: 'chips' }, CHORE_TEMPLATES[ageIdx].items.map((t) => h('button', { class: 'chip', type: 'button', onClick: () => {
+        title.input.value = t.title;
+        emoji = t.emoji;
+        drawEmojis();
+        reward.set(t.cents);
+        repeat = t.repeat;
+        drawRepeat();
+      } }, `${t.emoji} ${t.title}`))),
+    );
+  };
+  drawIdeas();
+  const ideaBox = editing ? null : h('details', { class: 'idea-box' }, h('summary', null, icon('sparkle', 16), 'Need ideas?'), ideas);
+
   const modal = formModal({
     title: editing ? 'Edit chore' : 'Add a chore',
     subtitle: editing ? undefined : 'Your kid taps “I did it”, you approve, and the reward is paid.',
-    accent: kid?.color,
-    fields: [picker?.el, title.el, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Icon'), emojis.el), reward.el, h('div', { class: 'field' }, h('span', { class: 'label' }, 'How often'), seg, h('div', { class: 'hint' }, 'Daily and weekly chores can be done again after the wait.'))],
+    accent: accent(),
+    fields: [picker, ideaBox, title.el, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Icon'), emojiHost), reward.el, h('div', { class: 'field' }, h('span', { class: 'label' }, 'How often'), seg, h('div', { class: 'hint' }, 'Daily and weekly chores can be done again after the wait.')), dueField],
     submitLabel: editing ? 'Save chore' : 'Add chore',
     onSubmit: async () => {
-      if (!kid) throw new Error('Pick who this chore is for.');
+      if (!selected.size) throw new Error('Pick who this chore is for.');
       const rewardCents = reward.getCents();
       if (!(rewardCents >= 25)) throw new Error('Rewards start at $0.25.');
-      const body = { title: title.input.value, emoji, rewardCents, repeat };
-      if (editing) await api.patch(`/chores/${chore.id}`, body);
-      else await api.post('/chores', { ...body, kidId: kid.id });
-      toast(editing ? 'Chore saved' : `Chore added for ${kid.name}`, { emoji });
+      const body = { title: title.input.value, emoji, rewardCents, repeat, dueDate: repeat === 'once' && dueInput.value ? dueInput.value : null };
+      if (editing) {
+        await api.patch(`/chores/${chore.id}`, body);
+        toast('Chore saved', { emoji });
+      } else {
+        const made = [];
+        for (const k of kids.filter((x) => selected.has(x.id))) {
+          try {
+            await api.post('/chores', { ...body, kidId: k.id });
+            made.push(k.name);
+          } catch (err) {
+            if (made.length) onDone?.();
+            throw new Error(`${err.message}${made.length ? ` (Added for ${made.join(' and ')} first.)` : ''}`);
+          }
+        }
+        toast(`Chore added for ${made.join(' and ')}`, { emoji });
+      }
       onDone?.();
     },
   });
+  syncAccent();
   return modal;
+}
+
+/** "Approve all" for when several chores are waiting: one tap, with the total shown first. */
+export function approveAllButton(claims, { onDone }) {
+  if (claims.length < 2) return null;
+  const total = claims.reduce((sum, c) => sum + c.rewardCents, 0);
+  const btn = h('button', { class: 'btn btn-sm btn-primary', type: 'button' }, icon('check', 16), `Approve all (${claims.length} · ${money(total)})`);
+  btn.addEventListener('click', () =>
+    confirmModal({
+      title: `Approve ${claims.length} chores?`,
+      text: `This pays ${money(total)} in total from your balance, one chore at a time.`,
+      confirmLabel: 'Approve all',
+      tone: 'primary',
+      onConfirm: async () => {
+        let done = 0;
+        try {
+          for (const c of claims) {
+            await api.post(`/chore-claims/${c.id}/approve`, {});
+            done++;
+          }
+        } catch (err) {
+          onDone?.();
+          throw new Error(`${done} approved so far. Then: ${err.message}`);
+        }
+        toast(`Approved ${done} chores`, { emoji: '🎉' });
+        onDone?.();
+      },
+    }),
+  );
+  return btn;
 }
 
 /** A finished chore waiting for the parent: approve (pays the reward) or ask for another try. */

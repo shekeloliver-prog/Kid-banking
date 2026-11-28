@@ -3,8 +3,8 @@ import { icon } from '../../icons.js';
 import { api } from '../../api.js';
 import { defineView } from '../../view.js';
 import { avatar, pill, emptyState, toast, confirmModal } from '../../ui.js';
-import { money, REPEAT_LABEL, timeAgo } from '../../format.js';
-import { choreDialog, choreClaimItem } from './parts.js';
+import { money, REPEAT_LABEL, timeAgo, formatDay } from '../../format.js';
+import { choreDialog, choreClaimItem, approveAllButton } from './parts.js';
 
 export const choresView = defineView({
   title: 'Chores',
@@ -35,7 +35,7 @@ export const choresView = defineView({
       'div',
       { class: 'stack-lg' },
       h('header', { class: 'page-head', style: { marginBottom: '0' } }, h('div', null, h('h1', null, 'Chores'), h('p', null, 'Assign jobs, check them off, and pay the reward.')), h('button', { class: 'btn btn-primary', onClick: () => add(null), disabled: !kids.length }, icon('plus', 18), 'Add chore')),
-      claims.length ? h('section', null, h('div', { class: 'section-head' }, h('h2', null, 'Ready to check')), h('div', { class: 'card card-flush' }, claims.map((c) => choreClaimItem(c, { onDone: soft })))) : null,
+      claims.length ? h('section', null, h('div', { class: 'section-head' }, h('h2', null, 'Ready to check'), approveAllButton(claims, { onDone: soft })), h('div', { class: 'card card-flush' }, claims.map((c) => choreClaimItem(c, { onDone: soft })))) : null,
       !kids.length
         ? h('div', { class: 'card' }, emptyState({ emoji: '🧒', title: 'Add a kid first', text: 'Chores are assigned to a kid.', action: h('a', { class: 'btn btn-primary btn-lg', href: '#/kids' }, 'Go to Kids') }))
         : !chores.length
@@ -57,7 +57,7 @@ export const choresView = defineView({
                             'div',
                             { class: 'chore-row' },
                             h('div', { class: 'row-icon', 'aria-hidden': 'true' }, c.emoji),
-                            h('div', { class: 'row-main' }, h('div', { class: 'row-title ellipsis' }, c.title), h('div', { class: 'row-sub' }, [REPEAT_LABEL[c.repeat], c.doneCount ? `done ${c.doneCount}×` : null].filter(Boolean).join(' · '), c.pendingClaimId ? h('div', null, pill('Waiting for you', 'warn')) : null)),
+                            h('div', { class: 'row-main' }, h('div', { class: 'row-title ellipsis' }, c.title), h('div', { class: 'row-sub' }, [REPEAT_LABEL[c.repeat], c.doneCount ? `done ${c.doneCount}×` : null].filter(Boolean).join(' · '), c.pendingClaimId ? h('div', null, pill('Waiting for you', 'warn')) : null, c.dueDate && !c.pendingClaimId ? h('div', null, pill(c.overdue ? `Overdue · was due ${formatDay(c.dueDate)}` : c.dueToday ? 'Due today' : `Due ${formatDay(c.dueDate)}`, c.overdue ? 'neg' : 'warn', 'calendar')) : null)),
                             h(
                               'div',
                               { class: 'chore-actions' },
