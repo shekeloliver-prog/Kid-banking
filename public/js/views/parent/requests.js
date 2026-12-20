@@ -2,7 +2,7 @@ import { h } from '../../dom.js';
 import { api } from '../../api.js';
 import { defineView } from '../../view.js';
 import { emptyState } from '../../ui.js';
-import { requestItem, requestHistoryRow, choreClaimItem } from './parts.js';
+import { requestItem, requestHistoryRow, choreClaimItem, approveAllButton } from './parts.js';
 
 export const requestsView = defineView({
   title: 'Requests',
@@ -19,7 +19,7 @@ export const requestsView = defineView({
       'div',
       { class: 'stack-lg' },
       h('header', { class: 'page-head', style: { marginBottom: '0' } }, h('div', null, h('h1', null, 'Requests'), h('p', null, 'When your kids ask for money, it shows up here.'))),
-      claims.length ? h('section', null, h('div', { class: 'section-head' }, h('h2', null, 'Chores to check')), h('div', { class: 'card card-flush' }, claims.map((c) => choreClaimItem(c, { onDone: soft })))) : null,
+      claims.length ? h('section', null, h('div', { class: 'section-head' }, h('h2', null, 'Chores to check'), approveAllButton(claims, { onDone: soft })), h('div', { class: 'card card-flush' }, claims.map((c) => choreClaimItem(c, { onDone: soft })))) : null,
       h('section', null,
         h('div', { class: 'section-head' }, h('h2', null, 'Money requests')),
         pending.length

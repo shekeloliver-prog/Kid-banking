@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { passwordField, textField } from '../ui.js';
 import { state } from '../shell.js';
 import { modeNote } from '../plan.js';
+import { moneyCompact } from '../format.js';
 
 /** Login / sign-up screen. Calls onAuthed({user, unread, pending}) after success. */
 export function renderAuth({ onAuthed, notice }) {
@@ -44,6 +45,57 @@ export function renderAuth({ onAuthed, notice }) {
     h('section', { class: 'auth-panel' }, panel),
   );
 
+  /** The second step of a two-factor login: a code from the authenticator app, or a recovery code. */
+  function twoFactorStep(ticket, { recovery = false, message = null } = {}) {
+    const code = textField({
+      label: recovery ? 'Recovery code' : 'Authenticator code',
+      hint: recovery ? 'One of the codes you saved when you turned on two-factor. Each works once.' : 'The 6 digits your authenticator app shows right now.',
+      placeholder: recovery ? 'ABCD-EFGH-IJKL-MNOP' : '123 456',
+      autocomplete: 'one-time-code',
+      inputmode: recovery ? 'text' : 'numeric',
+      maxlength: 24,
+      autofocus: true,
+    });
+    const error = h('div', { class: 'form-error', role: 'alert', hidden: !message }, message ? [icon('info', 18), h('span', null, message)] : []);
+    const submit = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'submit' }, 'Verify and log in');
+    const form = h('form', { class: 'stack', novalidate: true }, error, code.el, submit);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      error.hidden = true;
+      setBusy(submit, true);
+      try {
+        const result = await api.post('/auth/2fa', { ticket, code: code.input.value });
+        onAuthed({ ...result, pending: 0 });
+      } catch (err) {
+        if (err.code === 'ticket_expired') {
+          // Timed out or out of tries: back to the password step, with the reason, and without the password still filled in.
+          typed.pw = '';
+          notice = err.message;
+          return draw();
+        }
+        error.replaceChildren(icon('info', 18), h('span', null, err.message));
+        error.hidden = false;
+        setBusy(submit, false);
+        code.input.select();
+      }
+    });
+    queueMicrotask(() => code.input.focus());
+    panel.replaceChildren(
+      h('div', { class: 'brand auth-mobile-brand' }),
+      h('h2', null, 'Two-step check'),
+      h('p', { class: 'sub' }, 'Your account is protected with two-factor sign-in.'),
+      form,
+      h('p', { class: 'auth-foot' }, h('button', { type: 'button', onClick: () => twoFactorStep(ticket, { recovery: !recovery }) }, recovery ? 'Use my authenticator app instead' : 'Lost your phone? Use a recovery code')),
+      h('p', { class: 'auth-foot' }, h('button', { type: 'button', onClick: () => draw() }, 'Back to log in')),
+    );
+  }
+
+  /** "$5–$1,000 at a time", from the server's own limits so this text can't drift from them. */
+  const limitsText = () => {
+    const l = state.config?.limits;
+    return l ? `${moneyCompact(l.minChargeCents)}–${moneyCompact(l.maxChargeCents)} at a time` : 'money at a time';
+  };
+
   /** Free practice vs real money. Real money is only offered where card payments are set up; the choice can't be changed later. */
   function planPicker() {
     const option = (value, emoji, title, text, disabled = false) => {
@@ -62,7 +114,7 @@ export function renderAuth({ onAuthed, notice }) {
       real
         ? h('div', { class: 'banner' }, icon('info', 20), h('div', null,
             h('b', null, 'How real-money accounts work. '),
-            'You add your card to a secure form from our payment provider (Nestly never sees or stores your card number), then add $5–$500 at a time to your family balance. Kids’ spending is recorded in Nestly. Nestly can’t pay money out to a bank account yet, so only add what you plan to use. ',
+            `You add your card to a secure form from our payment provider (Nestly never sees or stores your card number), then add ${limitsText()} to your family balance. Kids’ spending is recorded in Nestly. Nestly can’t pay money out to a bank account yet, so only add what you plan to use. `,
             modeNote(state.config)))
         : null,
       real
@@ -122,6 +174,8 @@ export function renderAuth({ onAuthed, notice }) {
         const result = isSignup
           ? await api.post('/auth/register', { name: name.input.value, email: id.input.value, password: pw.input.value, timezone: tz, plan, agree: plan === 'real' ? agreed : undefined })
           : await api.post('/auth/login', { role, identifier: id.input.value, password: pw.input.value });
+        // A parent with two-factor on gets a ticket instead of a session: ask for the code next.
+        if (result.needsTwoFactor) return twoFactorStep(result.ticket);
         onAuthed({ ...result, pending: 0 });
       } catch (err) {
         showError(err.message);

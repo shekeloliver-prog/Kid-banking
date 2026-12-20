@@ -55,6 +55,7 @@ export function createBadges(core) {
         earned.push({ key: b.key, emoji: b.emoji, title: b.title, text: b.text });
       }
     }
+    await core.progress.evaluate(kidId); // badges are XP, and may finish a quest or level them up
     return earned;
   }
 

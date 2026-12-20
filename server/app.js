@@ -17,9 +17,9 @@ const CARD_NOT_NEEDED = /^\/api\/(me|session|config|health|diagnose|notification
  * Builds the whole app (database, banking engine, HTTP server) without listening,
  * so tests can drive it on a random port with a fake clock.
  */
-export function createApp({ dbUrl, authToken, clock = () => new Date(), trustProxy = false, cronSecret, lazyAllowances = false, payments = null } = {}) {
+export function createApp({ dbUrl, authToken, clock = () => new Date(), trustProxy = false, cronSecret, lazyAllowances = false, payments = null, dataKey = null } = {}) {
   const db = openDb({ url: dbUrl, authToken });
-  const bank = createBank(db, clock, { payments });
+  const bank = createBank(db, clock, { payments, dataKey });
   const headers = securityHeaders({ stripe: payments?.name === 'stripe' });
   const router = new Router();
   const limiters = {
@@ -32,6 +32,9 @@ export function createApp({ dbUrl, authToken, clock = () => new Date(), trustPro
     // Card setups and charges: tight, because the classic abuse of a card form is trying stolen numbers.
     cards: new AttemptLimiter(db, { name: 'cards', max: 12, lockMs: 60 * 60 * 1000 }),
     cardsIp: new AttemptLimiter(db, { name: 'cards-ip', max: 40, lockMs: 60 * 60 * 1000 }),
+    // Two-factor codes: a budget per account (sign-in and settings share it) and per address.
+    twoFactorUser: new AttemptLimiter(db, { name: '2fa', max: 10, lockMs: 15 * 60 * 1000 }),
+    twoFactorIp: new AttemptLimiter(db, { name: '2fa-ip', max: 40, lockMs: 5 * 60 * 1000 }),
   };
   registerRoutes(router, { db, bank, limiters, clock, cronSecret, dbScheme: String(dbUrl).split(':')[0] });
 

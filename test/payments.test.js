@@ -64,7 +64,8 @@ test('the server reports whether real-money accounts are available, and what the
   const cfg = (await H.client().get('/api/config')).body;
   assert.deepEqual(cfg.payments, { available: true, provider: 'demo', mode: 'demo' });
   assert.equal(cfg.limits.minChargeCents, 500);
-  assert.equal(cfg.limits.maxChargeCents, 50_000);
+  assert.equal(cfg.limits.maxChargeCents, 100_000);
+  assert.equal(cfg.limits.dailyCapCents, 200_000);
 });
 
 test('without a payment provider, real-money sign-up is refused and nothing is created', async () => {
@@ -192,7 +193,7 @@ test('a card top-up credits the balance once, appears in the ledger with the car
 test('top-up amounts are checked, a card must exist, and practice money is not available to real-money accounts', async () => {
   const p = await realParent();
   await addCard(p);
-  for (const bad of [0, 499, 50_001, 12.5, '1000', null, undefined, -500]) assert.equal((await charge(p, bad)).status, 400, String(bad));
+  for (const bad of [0, 499, 100_001, 12.5, '1000', null, undefined, -500]) assert.equal((await charge(p, bad)).status, 400, String(bad));
   assert.equal((await charge(p, 1000, { cardId: 999999 })).status, 404);
   assert.equal(await balance(p), 0);
   const free = (await p.c.post('/api/parent/funds', { amountCents: 1000 }));
@@ -270,12 +271,12 @@ test('two simultaneous top-ups cannot both go through', async () => {
 test('there is a daily limit on top-ups, and it resets after 24 hours', async () => {
   const p = await realParent();
   await addCard(p);
-  assert.equal((await charge(p, 50_000)).status, 200);
-  assert.equal((await charge(p, 50_000)).status, 200);
+  assert.equal((await charge(p, 100_000)).status, 200);
+  assert.equal((await charge(p, 100_000)).status, 200);
   const over = await charge(p, 500);
   assert.equal(over.status, 400);
   assert.equal(over.body.error.code, 'daily_limit');
-  assert.equal(await balance(p), 100_000);
+  assert.equal(await balance(p), 200_000);
   H.advance(DAY + 1000);
   await H.relogin(p);
   assert.equal((await charge(p, 500)).status, 200);

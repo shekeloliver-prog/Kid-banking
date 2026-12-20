@@ -94,6 +94,56 @@ export const REPEAT_LABEL = { once: 'One time', daily: 'Every day', weekly: 'Eve
 
 export const AVATARS = ['🦊', '🐼', '🐸', '🦄', '🐯', '🐙', '🦁', '🐧', '🐨', '🐶', '🐱', '🦖', '🚀', '⚽', '🎨', '🎮'];
 export const COLORS = ['violet', 'blue', 'teal', 'green', 'amber', 'orange', 'pink', 'red'];
+/** Extra avatars a kid unlocks by reaching a level: [emoji, level]. Same list as the server's. */
+export const PREMIUM_AVATARS = [['🐢', 2], ['🦋', 2], ['🦉', 3], ['🐉', 4], ['🦈', 4], ['🦅', 5], ['🐺', 6], ['🦚', 7], ['🔥', 8], ['👑', 10]];
+
+/** Starter ideas for chores, by age. Icons must be ones the server accepts (CHORE_EMOJI). */
+export const CHORE_TEMPLATES = [
+  { age: 'Ages 4–7', items: [
+    { title: 'Make my bed', emoji: '🛏️', cents: 50, repeat: 'daily' },
+    { title: 'Brush teeth', emoji: '🪥', cents: 25, repeat: 'daily' },
+    { title: 'Put dirty clothes in the basket', emoji: '🧺', cents: 25, repeat: 'daily' },
+    { title: 'Feed the pet', emoji: '🐕', cents: 50, repeat: 'daily' },
+    { title: 'Help set the table', emoji: '🍽️', cents: 50, repeat: 'daily' },
+  ] },
+  { age: 'Ages 8–11', items: [
+    { title: 'Take out the trash', emoji: '🗑️', cents: 100, repeat: 'weekly' },
+    { title: 'Wipe the kitchen counter', emoji: '🧽', cents: 75, repeat: 'daily' },
+    { title: 'Water the plants', emoji: '🌱', cents: 75, repeat: 'weekly' },
+    { title: 'Fold the laundry', emoji: '👕', cents: 150, repeat: 'weekly' },
+    { title: 'Walk the dog', emoji: '🐕', cents: 200, repeat: 'daily' },
+    { title: 'Read for 20 minutes', emoji: '📚', cents: 100, repeat: 'daily' },
+    { title: 'Vacuum my room', emoji: '🧹', cents: 200, repeat: 'weekly' },
+  ] },
+  { age: 'Ages 12+', items: [
+    { title: 'Wash the car', emoji: '🚗', cents: 500, repeat: 'once' },
+    { title: 'Mow the lawn', emoji: '🌱', cents: 800, repeat: 'weekly' },
+    { title: 'Cook a simple dinner', emoji: '🍽️', cents: 400, repeat: 'once' },
+    { title: 'Clean the bathroom', emoji: '🧽', cents: 400, repeat: 'weekly' },
+    { title: 'Do a load of laundry', emoji: '🧺', cents: 300, repeat: 'weekly' },
+    { title: 'Rake the leaves', emoji: '🌱', cents: 600, repeat: 'once' },
+  ] },
+];
+
+/** "Due today", "Due tomorrow", "Due Fri, Oct 16" or "2 days overdue", for a YYYY-MM-DD due date and the family's `today`. */
+export function dueText(due, today) {
+  if (!due) return null;
+  const days = Math.round((ymdToDate(due) - ymdToDate(today)) / 86400000);
+  if (days === 0) return 'Due today';
+  if (days === 1) return 'Due tomorrow';
+  if (days === -1) return 'Overdue by 1 day';
+  if (days < 0) return `Overdue by ${-days} days`;
+  return `Due ${formatDay(due)}`;
+}
+
+/** "Oct 12 – 18" for a Monday-to-Sunday week. */
+export function weekRange(start, end) {
+  const a = ymdToDate(start);
+  const b = ymdToDate(end);
+  const month = (d) => d.toLocaleDateString('en-US', { month: 'short' });
+  return a.getMonth() === b.getMonth() ? `${month(a)} ${a.getDate()} – ${b.getDate()}` : `${month(a)} ${a.getDate()} – ${month(b)} ${b.getDate()}`;
+}
+
 export const KUDOS_EMOJI = ['⭐', '🌟', '👏', '💪', '🎉', '🏆', '❤️', '🚀', '🧠', '🙌'];
 export const CHEER_IDEAS = ['Great job today!', 'So proud of you', 'Thanks for helping out', 'Nice saving!', 'Way to go on that test', 'You stayed kind. I noticed!'];
 export const GOAL_EMOJI = ['🎯', '🚲', '🎮', '🧸', '📱', '🎧', '👟', '🎸', '⚽', '🎨', '🚀', '📚', '🎁', '🏕️', '🛹', '🐶'];

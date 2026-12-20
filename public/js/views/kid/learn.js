@@ -4,6 +4,10 @@ import { api } from '../../api.js';
 import { defineView } from '../../view.js';
 import { meter, pill, toast, confetti, emptyState } from '../../ui.js';
 
+const TRACKS = [
+  ['basics', 'The basics', 'Start here: eight short lessons.'],
+  ['next', 'Level 2', 'Next steps once you’ve got the basics.'],
+];
 const streakText = (n) => (n > 0 ? `${n}-day streak` : 'No streak yet');
 
 /** The "Money Smarts" hub: progress, streak, and every lesson. */
@@ -22,7 +26,14 @@ export const learnView = defineView({
           pill(`🔥 ${streakText(d.streak)}`, d.streak ? 'warn' : '')),
         h('p', { class: 'small muted', style: { marginTop: '12px' } }, d.doneToday ? 'You learned something today. Come back tomorrow to keep your streak going!' : d.streak ? 'Pass a lesson today to keep your streak alive.' : 'Pass a lesson on 3 days in a row to earn the On a Roll badge.'),
         next ? h('a', { class: 'btn btn-accent', href: `#/learn/${next.key}`, style: { marginTop: '14px' } }, icon('play', 17), d.passedCount ? `Next: ${next.title}` : 'Start your first lesson') : null),
-      h('div', { class: 'grid grid-2' }, d.lessons.map(lessonCard)),
+      ...TRACKS.map(([key, title, sub]) => {
+        const mine = d.lessons.filter((l) => l.track === key);
+        if (!mine.length) return null;
+        const passed = mine.filter((l) => l.passed).length;
+        return h('section', null,
+          h('div', { class: 'section-head' }, h('div', null, h('h2', null, title), h('p', { class: 'small muted' }, sub)), h('span', { class: 'small muted' }, `${passed} of ${mine.length} passed`)),
+          h('div', { class: 'grid grid-2' }, mine.map(lessonCard)));
+      }),
     );
   },
 });
@@ -138,8 +149,9 @@ function flow(lesson, progress) {
     const r = result;
     const perfect = r.correct === r.total;
     const upNext = lessonsList.find((l) => !l.passed && l.key !== lesson.key) ?? lessonsList.find((l) => !l.passed);
-    if (r.passed) confetti();
+    if (r.passed || r.levelUp) confetti();
     for (const b of r.newBadges) toast(`New badge: ${b.title}!`, { emoji: b.emoji });
+    if (r.levelUp) toast(`Level up! You're a ${r.levelUp.name}`, { emoji: r.levelUp.emoji });
     root.replaceChildren(
       back,
       h('section', { class: `card result ${r.passed ? 'pass' : 'retry'}` },
@@ -147,7 +159,8 @@ function flow(lesson, progress) {
         title(r.passed ? (perfect ? 'Perfect score!' : 'You passed!') : 'Almost there!'),
         h('p', { class: 'result-score' }, `You got ${r.correct} of ${r.total} right`),
         h('p', { class: 'muted' }, r.passed ? (r.streakGrew ? `🔥 ${r.streak}-day learning streak!` : `${r.passedCount} of ${r.totalLessons} lessons passed`) : `You need ${Math.ceil((2 * r.total) / 3)} right to pass. Read the answers below and give it another go.`),
-        r.newBadges.length ? h('div', { class: 'cluster', style: { justifyContent: 'center', marginTop: '10px' } }, r.newBadges.map((b) => pill(`${b.emoji} ${b.title}`, 'primary'))) : null),
+        r.newBadges.length || r.levelUp ? h('div', { class: 'cluster', style: { justifyContent: 'center', marginTop: '10px' } }, [...(r.levelUp ? [pill(`${r.levelUp.emoji} Level ${r.levelUp.level}: ${r.levelUp.name}`, 'warn')] : []), ...r.newBadges.map((b) => pill(`${b.emoji} ${b.title}`, 'primary'))]) : null,
+        r.xp !== undefined && r.passed ? h('p', { class: 'small muted' }, `${r.xp} XP in all`) : null),
       h('section', null,
         h('div', { class: 'section-head' }, h('h2', null, 'How you did')),
         h('div', { class: 'card card-flush' }, lesson.questions.map((q, i) => reviewRow(q, i, submitted[i], r.results[i])))),

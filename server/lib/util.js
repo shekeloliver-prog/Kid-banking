@@ -13,6 +13,11 @@ export class HttpError extends Error {
 export const MAX_CENTS = 1_000_000; // $10,000 per single money movement
 
 export const AVATARS = ['🦊', '🐼', '🐸', '🦄', '🐯', '🐙', '🦁', '🐧', '🐨', '🐶', '🐱', '🦖', '🚀', '⚽', '🎨', '🎮'];
+/** Extra avatars a kid unlocks by reaching a level: [emoji, level]. Parents can give any of them to any kid. */
+export const PREMIUM_AVATARS = [['🐢', 2], ['🦋', 2], ['🦉', 3], ['🐉', 4], ['🦈', 4], ['🦅', 5], ['🐺', 6], ['🦚', 7], ['🔥', 8], ['👑', 10]];
+export const ALL_AVATARS = [...AVATARS, ...PREMIUM_AVATARS.map(([a]) => a)];
+/** The level needed to use an avatar (1 for the everyday ones). */
+export const avatarLevel = (a) => PREMIUM_AVATARS.find(([x]) => x === a)?.[1] ?? 1;
 export const COLORS = ['violet', 'blue', 'teal', 'green', 'amber', 'orange', 'pink', 'red'];
 export const CATEGORIES = ['food', 'games', 'toys', 'books', 'fun', 'gifts', 'other'];
 export const FREQUENCIES = ['weekly', 'biweekly', 'monthly'];
@@ -77,6 +82,14 @@ export function username(value) {
     throw new HttpError(400, 'invalid', 'Usernames use 3–20 letters, numbers or underscores.');
   }
   return s;
+}
+
+/** A real calendar date written YYYY-MM-DD (2026-02-30 is refused). */
+export function ymdDate(value, { field = 'Date' } = {}) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ''));
+  const d = m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  if (!d || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) throw new HttpError(400, 'invalid', `${field} isn't a valid date.`);
+  return String(value);
 }
 
 export function id(value) {

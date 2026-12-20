@@ -1,8 +1,10 @@
 import { timingSafeEqual } from 'node:crypto';
-import { HttpError, text, cents, oneOf, password, email, username, id, timezone, AVATARS, COLORS, CATEGORIES } from './lib/util.js';
+import { HttpError, text, cents, oneOf, password, email, username, id, timezone, ymdDate, AVATARS, ALL_AVATARS, avatarLevel, COLORS, CATEGORIES } from './lib/util.js';
 import { CHORE_EMOJI, REPEATS, MIN_REWARD_CENTS, MAX_REWARD_CENTS } from './lib/chores.js';
 import { INSIGHT_RANGES, activityCsv } from './lib/insights.js';
 import { KUDOS_EMOJI, MAX_RULES } from './lib/family.js';
+import { MAX_WEEKS_BACK } from './lib/recap.js';
+import { XP_RULES } from './lib/progress.js';
 import { MIN_CHARGE_CENTS, MAX_CHARGE_CENTS, DAILY_CHARGE_CAP_CENTS, MAX_CARDS } from './lib/payments.js';
 import { RawResponse } from './lib/http.js';
 import { hashPassword, verifyPassword, burnPasswordCheck, createSession, destroySession, destroyUserSessions, purgeExpiredSessions, listSessions, revokeSession, deviceLabel, AttemptLimiter } from './lib/auth.js';
@@ -48,6 +50,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
 
   async function startSession(ctx, user) {
     const { token, expires } = await createSession(db, user.id, clock(), deviceLabel(ctx.req.headers['user-agent']));
+    await db.run('UPDATE users SET last_login_at = ? WHERE id = ?', [clock().toISOString(), user.id]);
     ctx.setSession(token, expires);
   }
 
@@ -186,8 +189,28 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
       throw new HttpError(401, 'bad_credentials', role === 'parent' ? 'Incorrect email or password.' : 'Incorrect username or PIN.');
     }
     await Promise.all([limiters.login.reset(key), limiters.loginAccount.reset(acctKey), limiters.loginIp.release(ipKey)]);
+    // A parent with two-factor sign-in gets a short-lived ticket instead of a session; a correct code completes the login.
+    if (role === 'parent' && (await bank.twoFactorEnabled(user.id))) return { needsTwoFactor: true, ticket: await bank.issueLoginTicket(user.id) };
+    // The PIN was right, so it's safe to say why a kid can't come in.
+    // Checked against a fresh read (the row above is from before the slow password check, and a pause may have started since).
+    if (role === 'kid' && (await bank.getUser(user.id)).login_locked) throw new HttpError(403, 'login_locked', 'Your login is paused. Ask your parent.');
     await startSession(ctx, user);
     return { user: userDto(await bank.getUser(user.id)), unread: await bank.unreadCount(user.id) };
+  });
+
+  // Second step of a two-factor login. Every try is counted BEFORE it is checked (per address, per ticket, per account).
+  post('/api/auth/2fa', null, async (ctx) => {
+    const code = ctx.body.code;
+    if (typeof code !== 'string' || !code.trim() || code.length > 40) throw new HttpError(400, 'invalid', 'Enter the code from your authenticator app.');
+    await limiters.twoFactorIp.reserve(ctx.ip);
+    const userId = await bank.spendTicketTry(ctx.body.ticket);
+    if (!userId) throw new HttpError(401, 'ticket_expired', 'That sign-in timed out. Please log in again.');
+    await limiters.twoFactorUser.reserve(String(userId));
+    if (!(await bank.checkSecondFactor(userId, code))) throw new HttpError(401, 'bad_code', "That code isn't right.");
+    await Promise.all([bank.finishTicket(ctx.body.ticket), limiters.twoFactorUser.reset(String(userId)), limiters.twoFactorIp.release(ctx.ip)]);
+    const user = await bank.getUser(userId);
+    await startSession(ctx, user);
+    return { user: userDto(user), unread: await bank.unreadCount(userId) };
   });
 
   post('/api/auth/logout', 'user', async (ctx) => {
@@ -233,6 +256,49 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   });
   post('/api/auth/sessions/revoke-others', 'user', async (ctx) => {
     await destroyUserSessions(db, ctx.user.id, ctx.token);
+    return { ok: true };
+  });
+
+  // ───────────── parent: account safety ─────────────
+  get('/api/security', 'parent', async (ctx) => ({ twoFactor: await bank.twoFactorStatus(ctx.user.id), kids: await bank.kidLogins(ctx.user.id) }));
+
+  post('/api/security/2fa/setup', 'parent', async (ctx) => {
+    await confirmPassword(ctx, ctx.body.password);
+    return bank.beginTwoFactorSetup(ctx.user.id);
+  });
+  post('/api/security/2fa/enable', 'parent', async (ctx) => {
+    const key = String(ctx.user.id);
+    await limiters.twoFactorUser.reserve(key);
+    const recoveryCodes = await bank.enableTwoFactor(ctx.user.id, ctx.body.code);
+    await limiters.twoFactorUser.reset(key);
+    await destroyUserSessions(db, ctx.user.id, ctx.token); // everywhere else has to sign in again, with a code
+    return { recoveryCodes };
+  });
+  /** Password AND a current code (or recovery code): turning protection off or re-issuing recovery codes needs both. */
+  const proveItIsYou = async (ctx) => {
+    await confirmPassword(ctx, ctx.body.password);
+    const key = String(ctx.user.id);
+    await limiters.twoFactorUser.reserve(key);
+    if (!(await bank.checkSecondFactor(ctx.user.id, ctx.body.code))) throw new HttpError(400, 'bad_code', "That code isn't right.");
+    await limiters.twoFactorUser.reset(key);
+  };
+  post('/api/security/2fa/disable', 'parent', async (ctx) => {
+    await proveItIsYou(ctx);
+    await bank.disableTwoFactor(ctx.user.id);
+    return { ok: true };
+  });
+  post('/api/security/2fa/recovery', 'parent', async (ctx) => {
+    await proveItIsYou(ctx);
+    return { recoveryCodes: await bank.regenerateRecoveryCodes(ctx.user.id) };
+  });
+
+  post('/api/kids/:id/login-lock', 'parent', async (ctx) => {
+    if (typeof ctx.body.locked !== 'boolean') throw new HttpError(400, 'invalid', 'Locked must be true or false.');
+    await bank.setLoginLocked(ctx.user.id, id(ctx.params.id), ctx.body.locked);
+    return { ok: true };
+  });
+  post('/api/kids/:id/sign-out', 'parent', async (ctx) => {
+    await bank.signKidOut(ctx.user.id, id(ctx.params.id));
     return { ok: true };
   });
 
@@ -289,7 +355,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     const name = text(ctx.body.name, { field: 'Name', max: 40 });
     const uname = username(ctx.body.username);
     const pin = password(ctx.body.password, { min: KID_PIN_MIN, field: 'PIN' });
-    const avatar = oneOf(ctx.body.avatar ?? AVATARS[0], AVATARS, { field: 'Avatar' });
+    const avatar = oneOf(ctx.body.avatar ?? AVATARS[0], ALL_AVATARS, { field: 'Avatar' });
     const color = oneOf(ctx.body.color ?? COLORS[0], COLORS, { field: 'Color' });
     const hash = await hashPassword(pin);
     const kidId = await bank.createKid(ctx.user, { name, username: uname, passwordHash: hash, avatar, color });
@@ -301,7 +367,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   patch('/api/kids/:id', 'parent', async (ctx) => {
     await bank.updateKid(ctx.user.id, id(ctx.params.id), {
       name: text(ctx.body.name, { field: 'Name', max: 40 }),
-      avatar: oneOf(ctx.body.avatar, AVATARS, { field: 'Avatar' }),
+      avatar: oneOf(ctx.body.avatar, ALL_AVATARS, { field: 'Avatar' }),
       color: oneOf(ctx.body.color, COLORS, { field: 'Color' }),
     });
     return { ok: true };
@@ -377,6 +443,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     emoji: oneOf(body.emoji ?? CHORE_EMOJI[0], CHORE_EMOJI, { field: 'Emoji' }),
     rewardCents: cents(body.rewardCents, { field: 'Reward', min: MIN_REWARD_CENTS, max: MAX_REWARD_CENTS }),
     repeat: oneOf(body.repeat ?? 'once', REPEATS, { field: 'Repeat' }),
+    dueDate: body.dueDate === undefined || body.dueDate === null || body.dueDate === '' ? null : ymdDate(body.dueDate, { field: 'Due date' }),
   });
   get('/api/chores', 'parent', (ctx) => bank.choresForParent(ctx.user.id));
   post('/api/chores', 'parent', async (ctx) => ({
@@ -416,6 +483,16 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     return new RawResponse(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="nestly-data-${stamp}.json"` }, JSON.stringify(data, null, 2));
   });
 
+  // ───────────── recaps ─────────────
+  get('/api/recap', 'parent', (ctx) => {
+    const weeks = Number(ctx.query.get('weeks') ?? 0);
+    if (!Number.isInteger(weeks) || weeks < 0 || weeks > MAX_WEEKS_BACK) throw new HttpError(400, 'invalid', `Pick a week from 0 (this week) to ${MAX_WEEKS_BACK} weeks ago.`);
+    return bank.familyRecap(ctx.user.id, weeks);
+  });
+  get('/api/kid/recap', 'kid', (ctx) => bank.kidRecap(ctx.user.id));
+  // Level, XP and this week's quests, plus what earns XP (for the "how do I earn XP?" screen and the avatar picker).
+  get('/api/kid/progress', 'kid', async (ctx) => ({ ...(await bank.evaluate(ctx.user.id)).snapshot, xpRules: XP_RULES }));
+
   // ───────────── parent: cheers + house rules ─────────────
   post('/api/kids/:id/cheers', 'parent', async (ctx) => ({
     id: await bank.sendKudos(ctx.user.id, id(ctx.params.id), {
@@ -439,10 +516,12 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   post('/api/kid/learn/:key', 'kid', (ctx) => bank.submitLesson(ctx.user.id, ctx.params.key, ctx.body.answers));
   post('/api/kid/cheers/:id/thanks', 'kid', (ctx) => bank.thankKudos(ctx.user.id, id(ctx.params.id)));
   patch('/api/kid/profile', 'kid', async (ctx) => {
-    await bank.updateOwnProfile(ctx.user.id, {
-      avatar: oneOf(ctx.body.avatar, AVATARS, { field: 'Avatar' }),
-      color: oneOf(ctx.body.color, COLORS, { field: 'Color' }),
-    });
+    const avatar = oneOf(ctx.body.avatar, ALL_AVATARS, { field: 'Avatar' });
+    const need = avatarLevel(avatar);
+    // Extra avatars are earned: a kid can only pick one their level has unlocked (parents can give any avatar).
+    // An avatar a parent already gave them is theirs to keep, so changing just the colour still works.
+    if (need > 1 && avatar !== ctx.user.avatar && (await bank.levelOf(ctx.user.id)) < need) throw new HttpError(403, 'locked', `Reach level ${need} to unlock that avatar.`);
+    await bank.updateOwnProfile(ctx.user.id, { avatar, color: oneOf(ctx.body.color, COLORS, { field: 'Color' }) });
     return { user: userDto(await bank.getUser(ctx.user.id)) };
   });
 

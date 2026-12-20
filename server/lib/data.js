@@ -25,6 +25,9 @@ export function createData(core) {
       ['badges', 'kid_id'],
       ['lesson_attempts', 'kid_id'],
       ['kudos', 'kid_id'],
+      ['kid_levels', 'kid_id'],
+      ['quest_weeks', 'kid_id'],
+      ['quest_done', 'kid_id'],
       ['transactions', 'user_id'],
       ['goals', 'kid_id'],
       ['money_requests', 'kid_id'],
@@ -67,13 +70,16 @@ export function createData(core) {
         ['chores', 'parent_id'],
         ['kudos', 'parent_id'],
         ['house_rules', 'parent_id'],
+        ['totp_secrets', 'user_id'],
+        ['recovery_codes', 'user_id'],
+        ['login_tickets', 'user_id'],
         ['transactions', 'user_id'],
         ['notifications', 'user_id'],
         ['sessions', 'user_id'],
       ]) {
         await q(`DELETE FROM ${table} WHERE ${column} = ?`).run(parentId);
       }
-      if (parent) await forgetAttempts([{ role: 'parent', who: parent.email }, { exact: `confirm:${parentId}` }]);
+      if (parent) await forgetAttempts([{ role: 'parent', who: parent.email }, { exact: `confirm:${parentId}` }, { exact: `2fa:${parentId}` }]);
       await q("DELETE FROM users WHERE id = ? AND role = 'parent'").run(parentId);
       return { deletedKids: kids.length };
     });
@@ -97,7 +103,7 @@ export function createData(core) {
 
     const kids = [];
     for (const k of kidRows) {
-      const [controls, goals, requests, chores, claims, badges, lessons, cheers] = await Promise.all([
+      const [controls, goals, requests, chores, claims, badges, lessons, cheers, quests] = await Promise.all([
         q('SELECT * FROM kid_controls WHERE kid_id = ?').get(k.id),
         q('SELECT * FROM goals WHERE kid_id = ? ORDER BY id').all(k.id),
         q('SELECT * FROM money_requests WHERE kid_id = ? ORDER BY id').all(k.id),
@@ -106,7 +112,9 @@ export function createData(core) {
         q('SELECT key, earned_at FROM badges WHERE kid_id = ? ORDER BY earned_at').all(k.id),
         q('SELECT * FROM lesson_attempts WHERE kid_id = ? ORDER BY id').all(k.id),
         q('SELECT * FROM kudos WHERE kid_id = ? ORDER BY id').all(k.id),
+        q('SELECT quest_key FROM quest_done WHERE kid_id = ?').all(k.id),
       ]);
+      const snap = await core.progress.snapshot(k.id);
       kids.push({
         name: k.name,
         username: k.username,
@@ -129,6 +137,7 @@ export function createData(core) {
           emoji: c.emoji,
           rewardCents: c.reward_cents,
           repeat: c.repeat,
+          dueDate: c.due_date,
           status: c.status,
           createdAt: c.created_at,
           claims: claims.filter((x) => x.chore_id === c.id).map((x) => ({ status: x.status, rewardCents: x.reward_cents, createdAt: x.created_at, decidedAt: x.decided_at })),
@@ -136,6 +145,7 @@ export function createData(core) {
         badges: badges.map((b) => ({ key: b.key, earnedAt: b.earned_at })),
         lessonAttempts: lessons.map((a) => ({ lesson: a.lesson_key, correct: a.correct, total: a.total, passed: !!a.passed, day: a.day })),
         cheers: cheers.map((c) => ({ emoji: c.emoji, message: c.message, sentAt: c.created_at, thankedAt: c.thanked_at })),
+        progress: { xp: snap.xp, level: snap.level, levelName: snap.name, questsCompleted: quests.length },
       });
     }
 

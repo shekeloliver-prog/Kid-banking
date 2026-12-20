@@ -119,8 +119,14 @@ function changePasswordDialog(user) {
 export { changePasswordDialog };
 
 /** A kid picks their own avatar and colour. The header and menu update straight away. */
-function profileDialog(user) {
-  const picker = identityPicker({ avatar: user.avatar, color: user.color, name: user.name, caption: 'This is how you look in Nestly' });
+async function profileDialog(user) {
+  let level = 1;
+  try {
+    level = (await api.get('/kid/progress')).level;
+  } catch {
+    /* if we can't tell, only the everyday avatars are offered */
+  }
+  const picker = identityPicker({ avatar: user.avatar, color: user.color, name: user.name, caption: 'This is how you look in Nestly', level });
   formModal({
     title: 'Make it mine',
     subtitle: 'Pick the avatar and colour you like best.',
@@ -175,12 +181,14 @@ const PARENT_NAV = [
   { href: '#/chores', label: 'Chores', icon: 'check', match: (p) => p === '/chores', tab: true },
   { href: '#/requests', label: 'Requests', icon: 'inbox', match: (p) => p === '/requests', badge: true, tab: true },
   { href: '#/activity', label: 'Activity', icon: 'list', match: (p) => p === '/activity' },
+  { href: '#/recap', label: 'Recap', icon: 'calendar', match: (p) => p === '/recap' },
   { href: '#/insights', label: 'Insights', icon: 'trend', match: (p) => p === '/insights' },
+  { href: '#/safety', label: 'Safety', icon: 'shield', match: (p) => p === '/safety' },
   { href: '#/funding', label: 'Funding', icon: 'wallet', match: (p) => p === '/funding' },
   { href: '#/settings', label: 'Settings', icon: 'sliders', match: (p) => p === '/settings' },
 ];
 // Phones only have room for five tabs; everything else lives behind "More".
-const MORE_TAB = { href: '#/more', label: 'More', icon: 'more', match: (p) => ['/more', '/activity', '/insights', '/funding', '/settings'].includes(p) };
+const MORE_TAB = { href: '#/more', label: 'More', icon: 'more', match: (p) => ['/more', '/activity', '/recap', '/insights', '/safety', '/funding', '/settings'].includes(p) };
 
 export function buildParentShell(user, onLogout) {
   const host = h('main', { class: 'main', id: 'view', tabindex: '-1' });

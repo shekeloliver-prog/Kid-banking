@@ -7,6 +7,8 @@ import { settingsView } from './settings.js';
 import { choresView } from './chores.js';
 import { insightsView } from './insights.js';
 import { moreView } from './more.js';
+import { recapView } from './recap.js';
+import { safetyView } from './safety.js';
 
 export const parentRoutes = [
   ['/', homeView],
@@ -16,6 +18,8 @@ export const parentRoutes = [
   ['/requests', requestsView],
   ['/activity', activityView],
   ['/insights', insightsView],
+  ['/recap', recapView],
+  ['/safety', safetyView],
   ['/more', moreView],
   ['/funding', fundingView],
   ['/settings', settingsView],
