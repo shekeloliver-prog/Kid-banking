@@ -4,6 +4,7 @@ import { api } from '../../api.js';
 import { defineView } from '../../view.js';
 import { avatar, pill, meter, moneyField, switchControl, activityList, spendChart, toast, banner, badgeShelf } from '../../ui.js';
 import { money, moneyCompact, weekdayName, ordinal, formatDay, describeAllowance, ymdToDate, timeAgo } from '../../format.js';
+import { chipInDialog } from './chipin.js';
 import { moneyDialog, editKidDialog, resetPinDialog, removeKidDialog, requestItem, choreClaimItem, cheerDialog } from './parts.js';
 
 // Mirrors the server's schedule maths so the form can preview the first payment.
@@ -164,7 +165,7 @@ function accountCard(d, refresh) {
   );
 }
 
-function goalsCard(d) {
+function goalsCard(d, { onChange }) {
   const goals = d.goals;
   return h(
     'section',
@@ -177,8 +178,10 @@ function goalsCard(d) {
             h('div', { class: 'row-icon', 'aria-hidden': 'true' }, g.emoji),
             h('div', { class: 'row-main' },
               h('div', { class: 'row-title ellipsis' }, g.name),
-              g.status === 'purchased' ? h('div', { class: 'row-sub' }, 'Bought 🎉') : h('div', { class: 'progress', style: { marginTop: '6px', height: '6px' }, role: 'progressbar', 'aria-valuenow': Math.round(p * 100) }, h('span', { style: { '--p': p } }))),
-            h('div', { class: 'row-amount' }, money(g.status === 'purchased' ? g.targetCents : g.savedCents), h('small', null, `of ${moneyCompact(g.targetCents)}`)));
+              g.status === 'purchased' ? h('div', { class: 'row-sub' }, 'Bought 🎉') : h('div', { class: 'progress', style: { marginTop: '6px', height: '6px' }, role: 'progressbar', 'aria-valuenow': Math.round(p * 100) }, h('span', { style: { '--p': p } })),
+              g.status === 'active' && g.targetDate ? h('div', { class: `row-sub ${g.plan?.late ? 'neg' : ''}` }, g.plan?.funded ? `For ${formatDay(g.targetDate)}` : g.plan?.late ? `Date passed (${formatDay(g.targetDate)})` : `By ${formatDay(g.targetDate)} · about ${money(g.plan?.perWeekCents ?? 0)}/week`) : null),
+            h('div', { class: 'row-amount' }, money(g.status === 'purchased' ? g.targetCents : g.savedCents), h('small', null, `of ${moneyCompact(g.targetCents)}`)),
+            g.status === 'active' && g.savedCents < g.targetCents ? h('button', { class: 'btn btn-sm', type: 'button', onClick: () => chipInDialog({ kid: d.kid, goal: g, onDone: onChange }) }, icon('plus', 15), 'Chip in') : null);
         }))
       : h('p', { class: 'muted', style: { padding: '8px 22px 22px' } }, `No goals yet. ${d.kid.name} can start one from their own account.`),
   );
@@ -242,7 +245,7 @@ export const kidView = defineView({
       h('div', { class: 'two-col' },
         h('div', { class: 'stack-lg' },
           h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('div', null, h('h2', { class: 'card-title' }, 'Spending'), h('p', { class: 'card-sub' }, 'Last 14 days')), h('div', { style: { textAlign: 'right' } }, h('div', { style: { fontWeight: 800, fontSize: '1.25rem' } }, money(total14)), h('div', { class: 'tiny muted' }, 'total'))), spendChart(d.spendByDay)),
-          goalsCard(d),
+          goalsCard(d, { onChange: () => refresh({ silent: true }) }),
           learningCard(d),
           cheersCard(d, () => cheerDialog(kid, soft)),
           h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('div', null, h('h2', { class: 'card-title' }, 'Badges'), h('p', { class: 'card-sub' }, `${d.badges.filter((b) => b.earned).length} of ${d.badges.length} earned`))), badgeShelf(d.badges, { compact: true })),

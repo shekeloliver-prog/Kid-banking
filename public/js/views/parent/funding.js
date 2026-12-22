@@ -14,11 +14,21 @@ export const fundingView = defineView({
   autoRefresh: true,
   load: async () => {
     const overview = await api.get('/parent/overview');
-    const payments = isReal(state.user) ? await api.get('/payments') : null;
-    return { overview, payments };
+    const owner = state.user.isOwner !== false;
+    const payments = isReal(state.user) && owner ? await api.get('/payments') : null;
+    return { overview, payments, sharedReal: isReal(state.user) && !owner };
   },
-  render: ({ overview: d, payments }, { refresh }) => (payments ? realFunding(d, payments, refresh) : practiceFunding(d, refresh)),
+  render: ({ overview: d, payments, sharedReal }, { refresh }) => (sharedReal ? sharedFunding(d) : payments ? realFunding(d, payments, refresh) : practiceFunding(d, refresh)),
 });
+
+// ───────────────────────── a co-parent in a real-money family ─────────────────────────
+
+function sharedFunding(d) {
+  return h('div', { class: 'stack-lg' },
+    header('The family’s balance.'),
+    h('section', { class: 'hero-card' }, h('div', { class: 'eyebrow' }, 'Available to send'), h('div', { class: 'hero-amount' }, money(d.balanceCents))),
+    h('section', { class: 'card' }, h('h2', { class: 'card-title' }, 'Only the account owner adds money'), h('p', { class: 'text-2', style: { marginTop: '8px' } }, 'Cards and top-ups belong to whoever created the account. You can send money, approve requests and run chores as usual. If the balance runs low, ask them to add money.')));
+}
 
 // ───────────────────────── practice accounts ─────────────────────────
 

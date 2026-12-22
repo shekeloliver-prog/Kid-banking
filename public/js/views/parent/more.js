@@ -4,11 +4,12 @@ import { defineView } from '../../view.js';
 
 const ITEMS = [
   ['#/activity', 'list', 'Activity', 'Every dollar in and out'],
+  ['#/calendar', 'calendar', 'Coming up', 'Allowance days, due chores and goal dates'],
   ['#/recap', 'calendar', 'Weekly recap', 'How each kid’s week went'],
   ['#/insights', 'trend', 'Insights', 'Spending, saving and earning'],
   ['#/safety', 'shield', 'Safety', 'Two-factor sign-in and kids’ logins'],
   ['#/funding', 'wallet', 'Funding', 'Add money and manage cards'],
-  ['#/settings', 'sliders', 'Settings', 'House rules, devices, your data'],
+  ['#/settings', 'sliders', 'Settings', 'Co-parents, email, house rules, devices'],
 ];
 
 export const moreView = defineView({

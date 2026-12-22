@@ -21,6 +21,7 @@ export function createData(core) {
     await q(`UPDATE transactions SET counterparty_id = NULL WHERE counterparty_id IN (${marks})`).run(...ids);
     for (const [table, column] of [
       ['chore_claims', 'kid_id'],
+      ['chore_offers', 'kid_id'],
       ['chores', 'kid_id'],
       ['badges', 'kid_id'],
       ['lesson_attempts', 'kid_id'],
@@ -64,7 +65,12 @@ export function createData(core) {
       const kids = await q("SELECT id, username FROM users WHERE parent_id = ? AND role = 'kid'").all(parentId);
       await purgeKids(kids);
       await q('DELETE FROM chore_claims WHERE chore_id IN (SELECT id FROM chores WHERE parent_id = ?)').run(parentId);
+      // Co-parents go with the family (their logins only existed to look after it).
+      for (const co of await q("SELECT id FROM users WHERE family_owner_id = ? AND role = 'parent'").all(parentId)) await core.coparents.purgeCoParent(co.id, parentId);
       for (const [table, column] of [
+        ['family_invites', 'owner_id'],
+        ['password_resets', 'user_id'],
+        ['email_outbox', 'user_id'],
         ['payments', 'parent_id'], // before payment_methods: payments point at cards
         ['payment_methods', 'parent_id'],
         ['chores', 'parent_id'],
@@ -103,7 +109,7 @@ export function createData(core) {
 
     const kids = [];
     for (const k of kidRows) {
-      const [controls, goals, requests, chores, claims, badges, lessons, cheers, quests] = await Promise.all([
+      const [controls, goals, requests, chores, claims, badges, lessons, cheers, quests, offers] = await Promise.all([
         q('SELECT * FROM kid_controls WHERE kid_id = ?').get(k.id),
         q('SELECT * FROM goals WHERE kid_id = ? ORDER BY id').all(k.id),
         q('SELECT * FROM money_requests WHERE kid_id = ? ORDER BY id').all(k.id),
@@ -113,6 +119,7 @@ export function createData(core) {
         q('SELECT * FROM lesson_attempts WHERE kid_id = ? ORDER BY id').all(k.id),
         q('SELECT * FROM kudos WHERE kid_id = ? ORDER BY id').all(k.id),
         q('SELECT quest_key FROM quest_done WHERE kid_id = ?').all(k.id),
+        q('SELECT * FROM chore_offers WHERE kid_id = ? ORDER BY id').all(k.id),
       ]);
       const snap = await core.progress.snapshot(k.id);
       kids.push({
@@ -130,7 +137,7 @@ export function createData(core) {
           allowanceFrequency: controls.allowance_freq,
           allowanceActive: !!controls.allowance_active,
         },
-        goals: goals.map((g) => ({ name: g.name, emoji: g.emoji, targetCents: g.target_cents, savedCents: g.saved_cents, status: g.status, createdAt: g.created_at, closedAt: g.closed_at })),
+        goals: goals.map((g) => ({ name: g.name, emoji: g.emoji, targetCents: g.target_cents, targetDate: g.target_date, savedCents: g.saved_cents, status: g.status, createdAt: g.created_at, closedAt: g.closed_at })),
         moneyRequests: requests.map((r) => ({ amountCents: r.amount_cents, reason: r.reason, status: r.status, responseNote: r.response_note, createdAt: r.created_at, decidedAt: r.decided_at })),
         chores: chores.map((c) => ({
           title: c.title,
@@ -142,6 +149,7 @@ export function createData(core) {
           createdAt: c.created_at,
           claims: claims.filter((x) => x.chore_id === c.id).map((x) => ({ status: x.status, rewardCents: x.reward_cents, createdAt: x.created_at, decidedAt: x.decided_at })),
         })),
+        choreOffers: offers.map((o) => ({ title: o.title, emoji: o.emoji, rewardCents: o.reward_cents, note: o.note, status: o.status, createdAt: o.created_at, decidedAt: o.decided_at })),
         badges: badges.map((b) => ({ key: b.key, earnedAt: b.earned_at })),
         lessonAttempts: lessons.map((a) => ({ lesson: a.lesson_key, correct: a.correct, total: a.total, passed: !!a.passed, day: a.day })),
         cheers: cheers.map((c) => ({ emoji: c.emoji, message: c.message, sentAt: c.created_at, thankedAt: c.thanked_at })),
@@ -172,5 +180,5 @@ export function createData(core) {
     };
   }
 
-  return { purgeKids, deleteParent, exportFamily };
+  return { purgeKids, deleteParent, exportFamily, forgetAttempts };
 }

@@ -6,6 +6,8 @@ import { state } from '../../shell.js';
 import { isReal } from '../../plan.js';
 import { money, greeting } from '../../format.js';
 import { activityList, emptyState, countUp } from '../../ui.js';
+import { offerItem } from './offers.js';
+import { upcomingPreview } from '../upcoming.js';
 import { kidCard, requestItem, choreClaimItem, addFundsDialog, moneyDialog, addKidDialog } from './parts.js';
 
 export function kidGrid(d, refresh) {
@@ -59,7 +61,10 @@ function weekPeek() {
 export const homeView = defineView({
   title: 'Home',
   autoRefresh: true,
-  load: () => api.get('/parent/overview'),
+  load: async () => {
+    const [overview, upcoming] = await Promise.all([api.get('/parent/overview'), api.get('/upcoming?days=14').catch(() => null)]);
+    return { ...overview, upcoming };
+  },
   render: (d, { refresh }) => {
     const first = state.user.name.split(' ')[0];
     const amount = h('div', { class: 'hero-amount', 'aria-live': 'polite' }, money(d.balanceCents));
@@ -93,17 +98,19 @@ export const homeView = defineView({
         stat('trend', 'Spent this week', money(d.totals.spent7dCents), 'last 7 days'),
       ),
       d.kids.length ? weekPeek() : null,
-      d.pendingRequests.length || d.pendingChores.length
+      d.pendingRequests.length || d.pendingChores.length || d.pendingOffers.length
         ? h(
             'section',
             null,
             h('div', { class: 'section-head' }, h('h2', null, 'Waiting for you'), h('a', { class: 'link', href: '#/requests' }, 'View all', icon('right', 16))),
             h('div', { class: 'card card-flush' }, [
+              ...d.pendingOffers.slice(0, 3).map((o) => offerItem(o, { onDone: refresh })),
               ...d.pendingChores.slice(0, 3).map((c) => choreClaimItem(c, { onDone: refresh })),
               ...d.pendingRequests.slice(0, 3).map((r) => requestItem(r, { onDone: refresh })),
             ]),
           )
         : null,
+      d.upcoming ? upcomingPreview(d.upcoming, { showKid: true, href: '#/calendar' }) : null,
       h('section', null, h('div', { class: 'section-head' }, h('h2', null, 'Your kids'), d.kids.length ? h('a', { class: 'link', href: '#/kids' }, 'Manage', icon('right', 16)) : null), kidGrid(d, refresh)),
       d.recent.length
         ? h('section', null, h('div', { class: 'section-head' }, h('h2', null, 'Recent activity'), h('a', { class: 'link', href: '#/activity' }, 'See all', icon('right', 16))), activityList(d.recent, 'parent'))

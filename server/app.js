@@ -11,15 +11,15 @@ import { registerRoutes } from './routes.js';
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 // What a real-money account may still reach before it has a card: signing in/out, its own profile, and adding the card.
-const CARD_NOT_NEEDED = /^\/api\/(me|session|config|health|diagnose|notifications|export\.json|auth\/|payments(\/|$)|cron\/)/;
+const CARD_NOT_NEEDED = /^\/api\/(me|session|config|health|diagnose|notifications|export\.json|auth\/|payments(\/|$)|family\/leave|cron\/)/;
 
 /**
  * Builds the whole app (database, banking engine, HTTP server) without listening,
  * so tests can drive it on a random port with a fake clock.
  */
-export function createApp({ dbUrl, authToken, clock = () => new Date(), trustProxy = false, cronSecret, lazyAllowances = false, payments = null, dataKey = null } = {}) {
+export function createApp({ dbUrl, authToken, clock = () => new Date(), trustProxy = false, cronSecret, lazyAllowances = false, payments = null, dataKey = null, mail = null } = {}) {
   const db = openDb({ url: dbUrl, authToken });
-  const bank = createBank(db, clock, { payments, dataKey });
+  const bank = createBank(db, clock, { payments, dataKey, mail });
   const headers = securityHeaders({ stripe: payments?.name === 'stripe' });
   const router = new Router();
   const limiters = {
@@ -28,6 +28,13 @@ export function createApp({ dbUrl, authToken, clock = () => new Date(), trustPro
     // Not keyed by IP: behind a proxy the client IP comes from a header an attacker can rotate.
     loginAccount: new AttemptLimiter(db, { name: 'login-acct', max: 10, lockMs: 10 * 60 * 1000 }),
     register: new AttemptLimiter(db, { name: 'register', max: 15, lockMs: 60 * 60 * 1000 }),
+    // "Forgot password": a few per address, and a few per account (so nobody can fill someone's inbox), and reset-link guesses.
+    forgotIp: new AttemptLimiter(db, { name: 'forgot-ip', max: 8, lockMs: 60 * 60 * 1000 }),
+    forgotAccount: new AttemptLimiter(db, { name: 'forgot', max: 3, lockMs: 60 * 60 * 1000 }),
+    resetIp: new AttemptLimiter(db, { name: 'reset-ip', max: 10, lockMs: 15 * 60 * 1000 }),
+    emailTest: new AttemptLimiter(db, { name: 'email-test', max: 3, lockMs: 60 * 60 * 1000 }),
+    // Guessing invite codes: a handful of tries per address per hour.
+    invite: new AttemptLimiter(db, { name: 'invite', max: 10, lockMs: 60 * 60 * 1000 }),
     confirm: new AttemptLimiter(db, { name: 'confirm', max: 5, lockMs: 5 * 60 * 1000 }),
     // Card setups and charges: tight, because the classic abuse of a card form is trying stolen numbers.
     cards: new AttemptLimiter(db, { name: 'cards', max: 12, lockMs: 60 * 60 * 1000 }),
@@ -106,7 +113,10 @@ export function createApp({ dbUrl, authToken, clock = () => new Date(), trustPro
     const need = route.options.auth;
     if (need) {
       if (!user) throw new HttpError(401, 'unauthenticated', 'Please log in.');
-      if (need !== 'user' && user.role !== need) throw new HttpError(403, 'forbidden', "You don't have access to that.");
+      // 'owner' = the family's owner (a parent who isn't someone's co-parent): cards, deleting things, removing people.
+      if (need === 'owner') {
+        if (user.role !== 'parent' || user.family_owner_id) throw new HttpError(403, 'owner_only', 'Only the account owner can do that.');
+      } else if (need !== 'user' && user.role !== need) throw new HttpError(403, 'forbidden', "You don't have access to that.");
     }
     // A real-money family can't use the app until a card is on file (the parent adds it; kids wait for them).
     if (user && user.family_plan === 'real' && !user.family_cards && !CARD_NOT_NEEDED.test(url.pathname)) {
@@ -121,6 +131,7 @@ export function createApp({ dbUrl, authToken, clock = () => new Date(), trustPro
       query: url.searchParams,
       body: MUTATING.has(req.method) ? await readJson(req) : {},
       user,
+      familyId: user?.family_id ?? null, // the owner's id for anyone in a family (the owner, a co-parent or a kid)
       token,
       ip: ipKey(clientIp(req)),
       cookieHeaders: [],
@@ -133,7 +144,13 @@ export function createApp({ dbUrl, authToken, clock = () => new Date(), trustPro
       },
     };
 
-    const result = await route.handler(ctx);
+    // A parent's request runs "as" that parent, so money moves can say who did them and tell the family's other parents.
+    const result = user?.role === 'parent'
+      ? await bank.runAs({ id: user.id, name: user.name, coParent: !!user.family_owner_id }, () => route.handler(ctx))
+      : await route.handler(ctx);
+    // Alerts this request queued go out before we reply (a serverless host may freeze the moment the reply is sent). A failure
+    // stays in the outbox and is retried by the scheduled job.
+    if (bank.takeMailDirty()) await bank.flushMail({ max: 3 }).catch((err) => console.error('Email flush failed', err?.message));
     if (result instanceof RawResponse) {
       res.writeHead(result.status, { 'Cache-Control': 'no-store', ...result.headers });
       res.end(result.body);

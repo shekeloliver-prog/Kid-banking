@@ -4,6 +4,8 @@ import { CHORE_EMOJI, REPEATS, MIN_REWARD_CENTS, MAX_REWARD_CENTS } from './lib/
 import { INSIGHT_RANGES, activityCsv } from './lib/insights.js';
 import { KUDOS_EMOJI, MAX_RULES } from './lib/family.js';
 import { MAX_WEEKS_BACK } from './lib/recap.js';
+import { MAX_CO_PARENTS } from './lib/coparents.js';
+import { UPCOMING_MAX_DAYS } from './lib/planning.js';
 import { XP_RULES } from './lib/progress.js';
 import { MIN_CHARGE_CENTS, MAX_CHARGE_CENTS, DAILY_CHARGE_CAP_CENTS, MAX_CARDS } from './lib/payments.js';
 import { RawResponse } from './lib/http.js';
@@ -31,6 +33,8 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     // The family's account type, and whether a real-money family still has to add its card.
     plan: u.family_plan ?? u.plan ?? 'practice',
     needsCard: (u.family_plan ?? u.plan) === 'real' && !(u.family_cards > 0),
+    // Parents: is this the family's owner, or a co-parent who joined with an invite?
+    isOwner: u.role === 'parent' ? !u.family_owner_id : false,
   });
 
   const note = (v) => text(v, { field: 'Note', max: 140, optional: true });
@@ -55,7 +59,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   }
 
   const counts = async (user) => {
-    const [unread, pending] = await Promise.all([bank.unreadCount(user.id), user.role === 'parent' ? bank.pendingRequestCount(user.id) : 0]);
+    const [unread, pending] = await Promise.all([bank.unreadCount(user.id), user.role === 'parent' ? bank.pendingRequestCount(user.family_id) : 0]);
     return { unread, pending };
   };
 
@@ -64,6 +68,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
 
   // Public: lets the sign-up screen know whether real-money accounts can be offered here, and what the limits are.
   get('/api/config', null, () => ({
+    email: { available: bank.emailAvailable() },
     payments: bank.paymentsInfo(),
     limits: { minChargeCents: MIN_CHARGE_CENTS, maxChargeCents: MAX_CHARGE_CENTS, dailyCapCents: DAILY_CHARGE_CAP_CENTS, maxCards: MAX_CARDS },
   }));
@@ -136,8 +141,11 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     const name = text(ctx.body.name, { field: 'Name', max: 60 });
     const mail = email(ctx.body.email);
     const pw = password(ctx.body.password, { min: 8 });
+    // Joining someone's family with an invite code: the account type is the family's, so there's nothing to choose.
+    const joining = typeof ctx.body.inviteCode === 'string' && ctx.body.inviteCode.trim() !== '';
+    if (joining) await limiters.invite.reserve(ctx.ip);
     // Chosen once, for good: a free practice account (play money) or a real-money account (needs a card).
-    const plan = oneOf(ctx.body.plan ?? 'practice', ['practice', 'real'], { field: 'Account type' });
+    const plan = joining ? 'practice' : oneOf(ctx.body.plan ?? 'practice', ['practice', 'real'], { field: 'Account type' });
     if (plan === 'real') {
       if (!bank.paymentsInfo().available) throw new HttpError(400, 'payments_unavailable', "Real-money accounts aren't available here yet because card payments aren't set up.");
       if (ctx.body.agree !== true) throw new HttpError(400, 'invalid', 'Please confirm that you understand how real-money accounts work.');
@@ -147,11 +155,26 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     const hash = await hashPassword(pw);
     let info;
     try {
-      info = await db.run(
-        `INSERT INTO users (role, name, email, password_hash, avatar, color, timezone, plan, created_at)
-         VALUES ('parent', ?, ?, ?, '🧑', 'violet', ?, ?, ?)`,
-        [name, mail, hash, timezone(ctx.body.timezone), plan, clock().toISOString()],
-      );
+      if (joining) {
+        // Spending the invite and creating the account are one step: either both happen or neither does.
+        info = await db.atomic(async () => {
+          const { inviteId, ownerId } = await bank.spendInvite(ctx.body.inviteCode);
+          await bank.announceCoParent(ownerId, name);
+          const made = await db.run(
+            `INSERT INTO users (role, name, email, password_hash, avatar, color, timezone, plan, family_owner_id, created_at)
+             VALUES ('parent', ?, ?, ?, '🧑', 'violet', (SELECT timezone FROM users WHERE id = ?), 'practice', ?, ?)`,
+            [name, mail, hash, ownerId, ownerId, clock().toISOString()],
+          );
+          await bank.markInviteUsedBy(inviteId, made.lastInsertRowid);
+          return made;
+        });
+      } else {
+        info = await db.run(
+          `INSERT INTO users (role, name, email, password_hash, avatar, color, timezone, plan, created_at)
+           VALUES ('parent', ?, ?, ?, '🧑', 'violet', ?, ?, ?)`,
+          [name, mail, hash, timezone(ctx.body.timezone), plan, clock().toISOString()],
+        );
+      }
     } catch (err) {
       // Two sign-ups for the same email can both pass the check above while hashing; the UNIQUE index catches the loser.
       if (/UNIQUE/i.test(String(err?.message))) throw taken;
@@ -213,6 +236,44 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     return { user: userDto(user), unread: await bank.unreadCount(userId) };
   });
 
+  // ───────────── forgot / reset password (parents only; kids ask a parent) ─────────────
+  post('/api/auth/forgot', null, async (ctx) => {
+    if (!bank.emailAvailable()) throw new HttpError(400, 'email_unavailable', "Password reset by email isn't set up here yet. Ask whoever runs this site.");
+    const started = Date.now();
+    const mail = email(ctx.body.email);
+    // Counted for every request, whether or not the address has an account, so the limits tell an attacker nothing.
+    await reserveAll([[limiters.forgotIp, ctx.ip], [limiters.forgotAccount, mail]]);
+    await bank.startPasswordReset(mail);
+    await bank.padMailResponse(started);
+    return { ok: true };
+  });
+
+  post('/api/auth/reset', null, async (ctx) => {
+    await limiters.resetIp.reserve(ctx.ip);
+    const pw = password(ctx.body.password, { min: 8, field: 'New password' });
+    const userId = await bank.spendPasswordReset(ctx.body.token);
+    if (!userId) throw new HttpError(400, 'reset_invalid', 'That reset link has expired or was already used. Ask for a new one.');
+    const user = await bank.getUser(userId);
+    await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(pw), userId]);
+    await destroyUserSessions(db, userId, null); // everyone, everywhere
+    // They may have been locked out of guessing; a correct reset lifts that, but two-factor still applies when they sign in.
+    await Promise.all([limiters.loginAccount.reset(`parent:${String(user.email).toLowerCase()}`), limiters.confirm.reset(String(userId))]);
+    await bank.passwordChangedNotice(userId);
+    ctx.clearSession();
+    return { ok: true };
+  });
+
+  // ───────────── email settings ─────────────
+  get('/api/email', 'parent', async (ctx) => ({ available: bank.emailAvailable(), email: ctx.user.email, ...(await bank.emailPrefs(ctx.user.id)) }));
+  put('/api/email', 'parent', async (ctx) => ({ available: bank.emailAvailable(), email: ctx.user.email, ...(await bank.setEmailPrefs(ctx.user.id, { alerts: ctx.body.alerts, weekly: ctx.body.weekly })) }));
+  post('/api/email/test', 'parent', async (ctx) => {
+    if (!bank.emailAvailable()) throw new HttpError(400, 'email_unavailable', "Email isn't set up on this site yet.");
+    await limiters.emailTest.reserve(String(ctx.user.id));
+    const sent = await bank.sendNowEmail(ctx.user.email, 'Nestly: a test message', `Hi ${ctx.user.name}, this is a test from Nestly. If you can read it, email is working.`);
+    if (!sent) throw new HttpError(502, 'email_failed', "We couldn't send that. Try again in a bit.");
+    return { ok: true };
+  });
+
   post('/api/auth/logout', 'user', async (ctx) => {
     await destroySession(db, ctx.token);
     ctx.clearSession();
@@ -227,12 +288,43 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   patch('/api/me', 'parent', async (ctx) => {
     const name = text(ctx.body.name, { field: 'Name', max: 60 });
     const tz = timezone(ctx.body.timezone);
-    await db.run('UPDATE users SET name = ?, timezone = ? WHERE id = ?', [name, tz, ctx.user.id]);
+    // A co-parent has their own name; the time zone belongs to the family (it decides when a week and a day start), so the owner sets it.
+    if (ctx.user.family_owner_id) await db.run('UPDATE users SET name = ? WHERE id = ?', [name, ctx.user.id]);
+    else {
+      await db.run('UPDATE users SET name = ?, timezone = ? WHERE id = ?', [name, tz, ctx.user.id]);
+      await db.run('UPDATE users SET timezone = ? WHERE family_owner_id = ?', [tz, ctx.user.id]); // co-parents show the family's zone
+    }
     return { user: userDto(await bank.getUser(ctx.user.id)) };
   });
 
+  // ───────────── the family: who is in it, invites, leaving ─────────────
+  get('/api/family', 'parent', async (ctx) => ({
+    members: await bank.familyMembers(ctx.familyId),
+    invites: ctx.user.family_owner_id ? [] : await bank.pendingInvites(ctx.familyId),
+    isOwner: !ctx.user.family_owner_id,
+    meId: ctx.user.id,
+    maxCoParents: MAX_CO_PARENTS,
+  }));
+  post('/api/family/invites', 'owner', async (ctx) => bank.createInvite(ctx.familyId));
+  del('/api/family/invites/:id', 'owner', async (ctx) => {
+    await bank.revokeInvite(ctx.familyId, id(ctx.params.id));
+    return { ok: true };
+  });
+  del('/api/family/members/:id', 'owner', async (ctx) => {
+    await confirmPassword(ctx, ctx.body.password);
+    return { ok: true, ...(await bank.removeMember(ctx.familyId, id(ctx.params.id))) };
+  });
+  // A co-parent leaves: their login and what belongs to it go, and the family carries on.
+  post('/api/family/leave', 'parent', async (ctx) => {
+    if (!ctx.user.family_owner_id) throw new HttpError(403, 'owner_only', "The family's owner can't leave. Delete the account instead.");
+    await confirmPassword(ctx, ctx.body.password);
+    await bank.leaveFamily(ctx.user.id);
+    ctx.clearSession();
+    return { ok: true };
+  });
+
   // Permanently deletes the family. Needs the password, and is rate-limited like any other password check.
-  del('/api/me', 'parent', async (ctx) => {
+  del('/api/me', 'owner', async (ctx) => {
     await confirmPassword(ctx, ctx.body.password);
     const { deletedKids } = await bank.deleteAccount(ctx.user.id);
     await bank.forgetCustomer(ctx.user.card_customer_id); // tidy up at the card provider too (best effort)
@@ -245,6 +337,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     const next = password(ctx.body.next, { min: ctx.user.role === 'parent' ? 8 : KID_PIN_MIN, field: ctx.user.role === 'parent' ? 'New password' : 'New PIN' });
     await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(next), ctx.user.id]);
     await destroyUserSessions(db, ctx.user.id, ctx.token);
+    if (ctx.user.role === 'parent') await bank.passwordChangedNotice(ctx.user.id);
     return { ok: true };
   });
 
@@ -260,7 +353,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   });
 
   // ───────────── parent: account safety ─────────────
-  get('/api/security', 'parent', async (ctx) => ({ twoFactor: await bank.twoFactorStatus(ctx.user.id), kids: await bank.kidLogins(ctx.user.id) }));
+  get('/api/security', 'parent', async (ctx) => ({ twoFactor: await bank.twoFactorStatus(ctx.user.id), kids: await bank.kidLogins(ctx.familyId) }));
 
   post('/api/security/2fa/setup', 'parent', async (ctx) => {
     await confirmPassword(ctx, ctx.body.password);
@@ -294,11 +387,11 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
 
   post('/api/kids/:id/login-lock', 'parent', async (ctx) => {
     if (typeof ctx.body.locked !== 'boolean') throw new HttpError(400, 'invalid', 'Locked must be true or false.');
-    await bank.setLoginLocked(ctx.user.id, id(ctx.params.id), ctx.body.locked);
+    await bank.setLoginLocked(ctx.familyId, id(ctx.params.id), ctx.body.locked);
     return { ok: true };
   });
   post('/api/kids/:id/sign-out', 'parent', async (ctx) => {
-    await bank.signKidOut(ctx.user.id, id(ctx.params.id));
+    await bank.signKidOut(ctx.familyId, id(ctx.params.id));
     return { ok: true };
   });
 
@@ -310,40 +403,40 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   });
 
   // ───────────── parent: overview, funds ─────────────
-  get('/api/parent/overview', 'parent', (ctx) => bank.parentOverview(ctx.user.id));
+  get('/api/parent/overview', 'parent', (ctx) => bank.parentOverview(ctx.familyId));
 
   post('/api/parent/funds', 'parent', async (ctx) => {
     // Free play money is only for practice accounts: handing it out to a real-money account would be handing out fake dollars as real ones.
     if (ctx.user.family_plan === 'real') throw new HttpError(403, 'use_card', 'Real-money accounts add money with a card. Open Funding and choose "Add money".');
-    return { balanceCents: await bank.addFunds(ctx.user.id, positive(ctx.body.amountCents)) };
+    return { balanceCents: await bank.addFunds(ctx.familyId, positive(ctx.body.amountCents)) };
   });
 
   // ───────────── parent: cards and card top-ups (real-money accounts) ─────────────
   // Every attempt counts, so a stolen-card "testing" script runs out of tries quickly.
-  const cardAttempt = (ctx) => reserveAll([[limiters.cards, String(ctx.user.id)], [limiters.cardsIp, ctx.ip]]);
+  const cardAttempt = (ctx) => reserveAll([[limiters.cards, String(ctx.familyId)], [limiters.cardsIp, ctx.ip]]);
 
-  get('/api/payments', 'parent', async (ctx) => {
+  get('/api/payments', 'owner', async (ctx) => {
     const [cards, payments] = await Promise.all([bank.listCards(ctx.user.id), bank.paymentHistory(ctx.user.id)]);
     return { cards, payments, ...bank.paymentsInfo() };
   });
-  post('/api/payments/card/setup', 'parent', async (ctx) => {
+  post('/api/payments/card/setup', 'owner', async (ctx) => {
     await cardAttempt(ctx);
     return bank.startCardSetup(ctx.user.id);
   });
-  post('/api/payments/card/confirm', 'parent', async (ctx) => ({ card: await bank.confirmCardSetup(ctx.user.id, ctx.body.setupIntentId) }));
-  post('/api/payments/card/demo-confirm', 'parent', async (ctx) => {
+  post('/api/payments/card/confirm', 'owner', async (ctx) => ({ card: await bank.confirmCardSetup(ctx.user.id, ctx.body.setupIntentId) }));
+  post('/api/payments/card/demo-confirm', 'owner', async (ctx) => {
     await bank.demoCompleteSetup(ctx.user.id, ctx.body.setupIntentId, ctx.body.scenario);
     return { ok: true };
   });
-  post('/api/payments/cards/:id/default', 'parent', async (ctx) => {
+  post('/api/payments/cards/:id/default', 'owner', async (ctx) => {
     await bank.makeDefaultCard(ctx.user.id, id(ctx.params.id));
     return { ok: true };
   });
-  del('/api/payments/cards/:id', 'parent', async (ctx) => {
+  del('/api/payments/cards/:id', 'owner', async (ctx) => {
     await bank.removeCard(ctx.user.id, id(ctx.params.id));
     return { ok: true };
   });
-  post('/api/payments/charge', 'parent', async (ctx) => {
+  post('/api/payments/charge', 'owner', async (ctx) => {
     await cardAttempt(ctx);
     const cardId = ctx.body.cardId === undefined || ctx.body.cardId === null ? null : id(ctx.body.cardId);
     const payment = await bank.chargeCard(ctx.user.id, { amountCents: ctx.body.amountCents, cardId });
@@ -358,14 +451,14 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     const avatar = oneOf(ctx.body.avatar ?? AVATARS[0], ALL_AVATARS, { field: 'Avatar' });
     const color = oneOf(ctx.body.color ?? COLORS[0], COLORS, { field: 'Color' });
     const hash = await hashPassword(pin);
-    const kidId = await bank.createKid(ctx.user, { name, username: uname, passwordHash: hash, avatar, color });
+    const kidId = await bank.createKid(await bank.getUser(ctx.familyId), { name, username: uname, passwordHash: hash, avatar, color });
     return { id: kidId };
   });
 
-  get('/api/kids/:id', 'parent', (ctx) => bank.kidDetail(ctx.user.id, id(ctx.params.id)));
+  get('/api/kids/:id', 'parent', (ctx) => bank.kidDetail(ctx.familyId, id(ctx.params.id)));
 
   patch('/api/kids/:id', 'parent', async (ctx) => {
-    await bank.updateKid(ctx.user.id, id(ctx.params.id), {
+    await bank.updateKid(ctx.familyId, id(ctx.params.id), {
       name: text(ctx.body.name, { field: 'Name', max: 40 }),
       avatar: oneOf(ctx.body.avatar, ALL_AVATARS, { field: 'Avatar' }),
       color: oneOf(ctx.body.color, COLORS, { field: 'Color' }),
@@ -375,7 +468,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
 
   post('/api/kids/:id/password', 'parent', async (ctx) => {
     const kidId = id(ctx.params.id);
-    const kid = await bank.ownKid(ctx.user.id, kidId);
+    const kid = await bank.ownKid(ctx.familyId, kidId);
     const pin = password(ctx.body.password, { min: KID_PIN_MIN, field: 'PIN' });
     await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(pin), kidId]);
     await destroyUserSessions(db, kidId);
@@ -384,7 +477,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     return { ok: true };
   });
 
-  del('/api/kids/:id', 'parent', async (ctx) => {
+  del('/api/kids/:id', 'owner', async (ctx) => {
     const kidId = id(ctx.params.id);
     await bank.ownKid(ctx.user.id, kidId);
     await confirmPassword(ctx, ctx.body.password);
@@ -394,25 +487,25 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   put('/api/kids/:id/controls', 'parent', (ctx) => {
     const input = {};
     for (const key of ['frozen', 'weeklyLimitCents', 'maxRequestCents', 'allowance']) if (key in ctx.body) input[key] = ctx.body[key];
-    return bank.updateControls(ctx.user.id, id(ctx.params.id), input);
+    return bank.updateControls(ctx.familyId, id(ctx.params.id), input);
   });
 
   post('/api/kids/:id/send', 'parent', (ctx) =>
-    bank.sendMoney(ctx.user.id, id(ctx.params.id), positive(ctx.body.amountCents), note(ctx.body.note)),
+    bank.sendMoney(ctx.familyId, id(ctx.params.id), positive(ctx.body.amountCents), note(ctx.body.note)),
   );
 
   post('/api/kids/:id/take', 'parent', (ctx) =>
-    bank.takeBack(ctx.user.id, id(ctx.params.id), positive(ctx.body.amountCents), note(ctx.body.note)),
+    bank.takeBack(ctx.familyId, id(ctx.params.id), positive(ctx.body.amountCents), note(ctx.body.note)),
   );
 
   // ───────────── parent: requests + activity ─────────────
-  get('/api/requests', 'parent', async (ctx) => ({ items: await bank.requestsForParent(ctx.user.id, { limit: 60 }) }));
+  get('/api/requests', 'parent', async (ctx) => ({ items: await bank.requestsForParent(ctx.familyId, { limit: 60 }) }));
 
   post('/api/requests/:id/approve', 'parent', (ctx) =>
-    bank.decideRequest(ctx.user.id, id(ctx.params.id), true, note(ctx.body.note)),
+    bank.decideRequest(ctx.familyId, id(ctx.params.id), true, note(ctx.body.note)),
   );
   post('/api/requests/:id/decline', 'parent', (ctx) =>
-    bank.decideRequest(ctx.user.id, id(ctx.params.id), false, note(ctx.body.note)),
+    bank.decideRequest(ctx.familyId, id(ctx.params.id), false, note(ctx.body.note)),
   );
 
   const pageParams = (ctx) => ({
@@ -433,8 +526,8 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   get('/api/activity', 'parent', async (ctx) => {
     const kidParam = ctx.query.get('kid');
     const kidId = kidParam ? id(kidParam) : null;
-    if (kidId) await bank.ownKid(ctx.user.id, kidId);
-    return bank.familyActivity(ctx.user.id, { kidId, ...pageParams(ctx), ...activityFilters(ctx) });
+    if (kidId) await bank.ownKid(ctx.familyId, kidId);
+    return bank.familyActivity(ctx.familyId, { kidId, ...pageParams(ctx), ...activityFilters(ctx) });
   });
 
   // ───────────── parent: chores ─────────────
@@ -445,39 +538,39 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     repeat: oneOf(body.repeat ?? 'once', REPEATS, { field: 'Repeat' }),
     dueDate: body.dueDate === undefined || body.dueDate === null || body.dueDate === '' ? null : ymdDate(body.dueDate, { field: 'Due date' }),
   });
-  get('/api/chores', 'parent', (ctx) => bank.choresForParent(ctx.user.id));
+  get('/api/chores', 'parent', (ctx) => bank.choresForParent(ctx.familyId));
   post('/api/chores', 'parent', async (ctx) => ({
-    id: await bank.createChore(ctx.user.id, id(ctx.body.kidId), choreInput(ctx.body)),
+    id: await bank.createChore(ctx.familyId, id(ctx.body.kidId), choreInput(ctx.body)),
   }));
   patch('/api/chores/:id', 'parent', async (ctx) => {
-    await bank.updateChore(ctx.user.id, id(ctx.params.id), choreInput(ctx.body));
+    await bank.updateChore(ctx.familyId, id(ctx.params.id), choreInput(ctx.body));
     return { ok: true };
   });
   del('/api/chores/:id', 'parent', async (ctx) => {
-    await bank.archiveChore(ctx.user.id, id(ctx.params.id));
+    await bank.archiveChore(ctx.familyId, id(ctx.params.id));
     return { ok: true };
   });
-  post('/api/chore-claims/:id/approve', 'parent', (ctx) => bank.decideClaim(ctx.user.id, id(ctx.params.id), true, note(ctx.body.note)));
-  post('/api/chore-claims/:id/reject', 'parent', (ctx) => bank.decideClaim(ctx.user.id, id(ctx.params.id), false, note(ctx.body.note)));
+  post('/api/chore-claims/:id/approve', 'parent', (ctx) => bank.decideClaim(ctx.familyId, id(ctx.params.id), true, note(ctx.body.note)));
+  post('/api/chore-claims/:id/reject', 'parent', (ctx) => bank.decideClaim(ctx.familyId, id(ctx.params.id), false, note(ctx.body.note)));
 
   // ───────────── parent: insights + export ─────────────
   get('/api/insights', 'parent', (ctx) => {
     const days = Number(ctx.query.get('days') ?? 30);
     if (!INSIGHT_RANGES.includes(days)) throw new HttpError(400, 'invalid', 'Pick 7, 30 or 90 days.');
     const kidParam = ctx.query.get('kid');
-    return bank.insights(ctx.user.id, { days, kidId: kidParam ? id(kidParam) : null });
+    return bank.insights(ctx.familyId, { days, kidId: kidParam ? id(kidParam) : null });
   });
 
   get('/api/export.csv', 'parent', async (ctx) => {
     const kidParam = ctx.query.get('kid');
     const kidId = kidParam ? id(kidParam) : null;
-    if (kidId) await bank.ownKid(ctx.user.id, kidId);
-    const { items } = await bank.familyActivity(ctx.user.id, { kidId, limit: 5000, ...activityFilters(ctx) });
+    if (kidId) await bank.ownKid(ctx.familyId, kidId);
+    const { items } = await bank.familyActivity(ctx.familyId, { kidId, limit: 5000, ...activityFilters(ctx) });
     const stamp = clock().toISOString().slice(0, 10);
     return new RawResponse(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="nestly-activity-${stamp}.csv"` }, activityCsv(items.reverse()));
   });
 
-  get('/api/export.json', 'parent', async (ctx) => {
+  get('/api/export.json', 'owner', async (ctx) => {
     const stamp = clock().toISOString().slice(0, 10);
     const data = await bank.exportFamily(ctx.user.id);
     return new RawResponse(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="nestly-data-${stamp}.json"` }, JSON.stringify(data, null, 2));
@@ -487,7 +580,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
   get('/api/recap', 'parent', (ctx) => {
     const weeks = Number(ctx.query.get('weeks') ?? 0);
     if (!Number.isInteger(weeks) || weeks < 0 || weeks > MAX_WEEKS_BACK) throw new HttpError(400, 'invalid', `Pick a week from 0 (this week) to ${MAX_WEEKS_BACK} weeks ago.`);
-    return bank.familyRecap(ctx.user.id, weeks);
+    return bank.familyRecap(ctx.familyId, weeks);
   });
   get('/api/kid/recap', 'kid', (ctx) => bank.kidRecap(ctx.user.id));
   // Level, XP and this week's quests, plus what earns XP (for the "how do I earn XP?" screen and the avatar picker).
@@ -495,19 +588,19 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
 
   // ───────────── parent: cheers + house rules ─────────────
   post('/api/kids/:id/cheers', 'parent', async (ctx) => ({
-    id: await bank.sendKudos(ctx.user.id, id(ctx.params.id), {
+    id: await bank.sendKudos(ctx.familyId, id(ctx.params.id), {
       emoji: oneOf(ctx.body.emoji ?? KUDOS_EMOJI[0], KUDOS_EMOJI, { field: 'Emoji' }),
       message: text(ctx.body.message, { field: 'Message', max: 120 }),
-    }),
+    }, ctx.user.id),
   }));
 
-  get('/api/rules', 'parent', async (ctx) => ({ rules: (await bank.rulesFor(ctx.user.id)).map((r) => r.text), max: MAX_RULES }));
+  get('/api/rules', 'parent', async (ctx) => ({ rules: (await bank.rulesFor(ctx.familyId)).map((r) => r.text), max: MAX_RULES }));
   put('/api/rules', 'parent', async (ctx) => {
     if (!Array.isArray(ctx.body.rules)) throw new HttpError(400, 'invalid', 'Rules must be a list.');
     const entries = ctx.body.rules.filter((r) => typeof r !== 'string' || r.trim());
     if (entries.length > MAX_RULES) throw new HttpError(400, 'invalid', `You can have up to ${MAX_RULES} house rules.`);
     const rules = entries.map((r) => text(r, { field: 'Rule', max: 90 }));
-    return { rules: (await bank.setRules(ctx.user.id, rules)).map((r) => r.text) };
+    return { rules: (await bank.setRules(ctx.familyId, rules)).map((r) => r.text) };
   });
 
   // ───────────── kid ─────────────
@@ -558,8 +651,41 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
       name: text(ctx.body.name, { field: 'Goal name', max: 40 }),
       emoji: oneOf(ctx.body.emoji ?? GOAL_EMOJI[0], GOAL_EMOJI, { field: 'Emoji' }),
       targetCents: cents(ctx.body.targetCents, { field: 'Goal amount', min: 100 }),
+      targetDate: ctx.body.targetDate ? ymdDate(ctx.body.targetDate, { field: 'Target date' }) : null,
     }),
   }));
+  patch('/api/kid/goals/:id', 'kid', async (ctx) => bank.setGoalDate(ctx.user.id, id(ctx.params.id), ctx.body.targetDate ? ymdDate(ctx.body.targetDate, { field: 'Target date' }) : null));
+
+  // ───────────── looking ahead: calendar, chip-in, job offers ─────────────
+  const upcomingDays = (ctx) => {
+    const n = Number(ctx.query?.get?.('days') ?? 30);
+    return Number.isInteger(n) && n >= 1 && n <= UPCOMING_MAX_DAYS ? n : 30;
+  };
+  get('/api/upcoming', 'parent', (ctx) => bank.upcomingForParent(ctx.familyId, upcomingDays(ctx)));
+  get('/api/kid/upcoming', 'kid', (ctx) => bank.upcomingForKid(ctx.user.id, upcomingDays(ctx)));
+
+  post('/api/kids/:id/goals/:goalId/chip-in', 'parent', async (ctx) =>
+    bank.chipIn(ctx.familyId, id(ctx.params.id), id(ctx.params.goalId), positive(ctx.body.amountCents), note(ctx.body.note) || null));
+
+  const offerInput = (body) => ({
+    title: text(body.title, { field: 'Job', max: 40 }),
+    emoji: oneOf(body.emoji ?? CHORE_EMOJI[0], CHORE_EMOJI, { field: 'Icon' }),
+    rewardCents: cents(body.rewardCents, { field: 'Price', min: MIN_REWARD_CENTS, max: MAX_REWARD_CENTS }),
+    note: note(body.note) || null,
+  });
+  get('/api/kid/offers', 'kid', async (ctx) => ({ items: await bank.offersForKid(ctx.user.id, 20) }));
+  post('/api/kid/offers', 'kid', async (ctx) => ({ id: await bank.createOffer(ctx.user.id, offerInput(ctx.body)) }));
+  del('/api/kid/offers/:id', 'kid', async (ctx) => {
+    await bank.cancelOffer(ctx.user.id, id(ctx.params.id));
+    return { ok: true };
+  });
+  get('/api/offers', 'parent', (ctx) => bank.offersForParent(ctx.familyId));
+  post('/api/offers/:id/accept', 'parent', async (ctx) =>
+    bank.decideOffer(ctx.familyId, id(ctx.params.id), true, {
+      rewardCents: ctx.body.rewardCents == null ? null : cents(ctx.body.rewardCents, { field: 'Price', min: MIN_REWARD_CENTS, max: MAX_REWARD_CENTS }),
+      dueDate: ctx.body.dueDate ? ymdDate(ctx.body.dueDate, { field: 'Due date' }) : null,
+    }));
+  post('/api/offers/:id/decline', 'parent', async (ctx) => bank.decideOffer(ctx.familyId, id(ctx.params.id), false, { note: note(ctx.body.note) || null }));
   post('/api/kid/goals/:id/save', 'kid', (ctx) => bank.saveToGoal(ctx.user.id, id(ctx.params.id), positive(ctx.body.amountCents)));
   post('/api/kid/goals/:id/withdraw', 'kid', async (ctx) => {
     await bank.withdrawFromGoal(ctx.user.id, id(ctx.params.id), positive(ctx.body.amountCents));

@@ -618,3 +618,22 @@ test('a version-3 database (as deployed before accounts) upgrades to the latest 
     await db.close();
   }
 });
+
+test("a co-parent joins a real-money family: it is the family's account type, a card is never missing for them, and they can never add or charge cards", async () => {
+  const owner = await realParent('Mum');
+  // a real-money family has to finish its card first, so nobody can be invited before that
+  assert.equal((await owner.c.post('/api/family/invites')).status, 402);
+  await addCard(owner);
+  const invite = (await owner.c.post('/api/family/invites')).body;
+  const { Client } = await import('./helpers.js');
+  const co = new Client(H.base);
+  const reg = await co.post('/api/auth/register', { name: 'Dad', email: `dad-${Math.random().toString(36).slice(2)}@example.com`, password: 'correct-horse-battery', timezone: 'UTC', inviteCode: invite.code });
+  assert.equal(reg.status, 200, JSON.stringify(reg.body));
+  assert.equal(reg.body.user.plan, 'real', "the family's account type, not a choice");
+  assert.equal(reg.body.user.isOwner, false);
+  assert.equal(reg.body.user.needsCard, false);
+  assert.equal((await co.get('/api/parent/overview')).status, 200);
+  assert.equal((await co.post('/api/payments/card/setup')).status, 403, 'a co-parent cannot add a card');
+  assert.equal((await co.post('/api/payments/charge', { amountCents: 1000 })).status, 403, 'a co-parent never charges the card');
+  assert.equal((await co.post('/api/parent/funds', { amountCents: 1000 })).status, 403, 'and there is no practice-money shortcut');
+});

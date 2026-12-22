@@ -2,7 +2,7 @@ import { h, setBusy } from '../../dom.js';
 import { icon } from '../../icons.js';
 import { api } from '../../api.js';
 import { formModal, confirmModal, moneyField, textField, pickerGrid, toast, confetti } from '../../ui.js';
-import { money, moneyCompact, CATEGORY, GOAL_EMOJI } from '../../format.js';
+import { money, moneyCompact, CATEGORY, GOAL_EMOJI, localYmd, formatDay } from '../../format.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -63,21 +63,23 @@ export function askDialog({ kid, onDone }) {
   });
 }
 
-export function newGoalDialog({ kid, onDone }) {
+export function newGoalDialog({ kid, today, onDone }) {
   const name = textField({ label: 'What are you saving for?', placeholder: 'e.g. New skateboard', maxlength: 40, autofocus: true });
   let emoji = GOAL_EMOJI[0];
   const emojis = pickerGrid({ items: GOAL_EMOJI, value: emoji, className: 'emoji-grid', label: 'Pick an icon', render: (e) => h('button', { class: 'emoji-btn', 'aria-label': e }, e), onPick: (e) => (emoji = e) });
   const target = moneyField({ label: 'How much does it cost?', quick: [2000, 5000, 10000], autofocus: false });
+  const when = h('input', { class: 'input', id: 'goal-date', type: 'date', min: today ?? localYmd(new Date()) });
+  const whenField = h('div', { class: 'field' }, h('label', { for: 'goal-date' }, 'Want it by… (optional)'), when, h('div', { class: 'hint' }, 'Pick a date and we’ll work out how much to save each week.'));
   formModal({
     title: 'New savings goal',
     subtitle: 'Set a target and watch it fill up.',
     accent: kid.color,
-    fields: [name.el, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Pick an icon'), emojis.el), target.el],
+    fields: [name.el, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Pick an icon'), emojis.el), target.el, whenField],
     submitLabel: 'Start saving',
     onSubmit: async () => {
       const cents = target.getCents();
       if (!(cents >= 100)) throw new Error('A goal is at least $1.');
-      await api.post('/kid/goals', { name: name.input.value, emoji, targetCents: cents });
+      await api.post('/kid/goals', { name: name.input.value, emoji, targetCents: cents, targetDate: when.value || null });
       toast('Goal created — let’s go!', { emoji });
       onDone?.();
     },
@@ -127,6 +129,33 @@ export function buyGoalDialog({ goal, kid, onDone }) {
   void kid;
 }
 
+/** Set, change or clear the date a goal is for. */
+export function goalDateDialog({ goal, kid, today, onDone }) {
+  const when = h('input', { class: 'input', id: 'goal-date2', type: 'date', value: goal.targetDate ?? '', min: today ?? localYmd(new Date()) });
+  formModal({
+    title: `When do you want “${goal.name}”?`,
+    subtitle: 'We’ll show how much to save each week to get there.',
+    accent: kid.color,
+    fields: [h('div', { class: 'field' }, h('label', { for: 'goal-date2' }, 'Date'), when, h('div', { class: 'hint' }, 'Leave it empty to have no date.'))],
+    submitLabel: 'Save date',
+    onSubmit: async () => {
+      await api.patch(`/kid/goals/${goal.id}`, { targetDate: when.value || null });
+      toast(when.value ? 'Date set' : 'Date cleared', { emoji: '📅' });
+      onDone?.();
+    },
+  });
+}
+
+/** "Save $20 a week to get there by Nov 9" — or what to do when the date has passed. */
+export function goalPlanLine(goal) {
+  const p = goal.plan;
+  if (!goal.targetDate || !p || p.funded) return null;
+  const by = formatDay(goal.targetDate);
+  if (p.late) return { tone: 'neg', text: `The date (${by}) has passed. Pick a new one?` };
+  if (p.daysLeft === 0) return { tone: 'warn', text: `Today’s the day! ${money(p.needCents)} to go.` };
+  return { tone: '', text: `${p.daysLeft} day${p.daysLeft === 1 ? '' : 's'} left (${by}). Save about ${money(p.perWeekCents)} a week.` };
+}
+
 export function removeGoalDialog({ goal, onDone }) {
   confirmModal({
     title: `Remove “${goal.name}”?`,
@@ -170,7 +199,8 @@ export function goalRing(goal, size = 76) {
   return wrap;
 }
 
-export function goalCard(goal, kid, { onChange }) {
+export function goalCard(goal, kid, { onChange, today }) {
+  const line = goalPlanLine(goal);
   const funded = goal.savedCents >= goal.targetCents;
   const p = Math.min(1, goal.savedCents / goal.targetCents);
   const actions = [];
@@ -182,6 +212,7 @@ export function goalCard(goal, kid, { onChange }) {
     'article',
     { class: `card goal-card ${funded ? 'done' : ''}` },
     h('div', { class: 'goal-top' }, goalRing(goal), h('div', { class: 'grow' }, h('h3', { style: { fontSize: '1.1875rem', fontWeight: 800 } }, goal.name), h('div', { class: 'muted', style: { fontWeight: 600 } }, `${money(goal.savedCents)} of ${moneyCompact(goal.targetCents)}`), h('div', { class: 'small', style: { fontWeight: 700, color: funded ? 'var(--pos)' : 'var(--text-2)' } }, funded ? 'Fully funded! 🎉' : `${Math.round(p * 100)}% there`))),
+    funded ? null : h('div', { class: `small goal-plan ${line?.tone ?? ''}` }, icon('calendar', 15), h('span', { class: 'grow' }, line ? line.text : 'No date yet'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onClick: () => goalDateDialog({ goal, kid, today, onDone: onChange }) }, goal.targetDate ? 'Change date' : 'Set a date')),
     h('div', { class: 'cluster', style: { gap: '8px' } }, actions),
   );
 }

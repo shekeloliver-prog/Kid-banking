@@ -7,12 +7,13 @@ import { modeNote } from '../plan.js';
 import { moneyCompact } from '../format.js';
 
 /** Login / sign-up screen. Calls onAuthed({user, unread, pending}) after success. */
-export function renderAuth({ onAuthed, notice }) {
+export function renderAuth({ onAuthed, notice, reset = null, join = null }) {
   let role = 'parent';
-  let mode = 'login';
+  let mode = join ? 'signup' : 'login';
+  let joining = !!join; // signing up with an invite code to join someone's family instead of starting a new one
   let plan = 'practice'; // the account type chosen at sign-up
   let agreed = false;
-  const typed = { name: '', id: '', pw: '' }; // survives the form being redrawn (e.g. when the account type changes)
+  const typed = { name: '', id: '', pw: '', invite: join ?? '' }; // survives the form being redrawn (e.g. when the account type changes)
   const realAvailable = !!state.config?.payments?.available;
   const panel = h('div', { class: 'auth-card' });
   const root = h(
@@ -90,6 +91,68 @@ export function renderAuth({ onAuthed, notice }) {
     );
   }
 
+  const emailOn = !!state.config?.email?.available;
+
+  /** "Forgot password": ask for a link. The answer is the same whether or not the address has an account. */
+  function forgotStep() {
+    const mail = textField({ label: 'Your email', type: 'email', placeholder: 'you@example.com', autocomplete: 'email', autofocus: true, value: typed.id });
+    const error = h('div', { class: 'form-error', role: 'alert', hidden: true });
+    const submit = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'submit' }, 'Email me a link');
+    const form = h('form', { class: 'stack', novalidate: true }, error, mail.el, submit);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      error.hidden = true;
+      setBusy(submit, true);
+      try {
+        await api.post('/auth/forgot', { email: mail.input.value });
+        typed.id = mail.input.value;
+        panel.replaceChildren(
+          h('div', { class: 'brand auth-mobile-brand' }),
+          h('h2', null, 'Check your email'),
+          h('p', { class: 'sub' }, 'If that address has a Nestly account, a link is on its way. It works for one hour. Look in spam if you don’t see it.'),
+          h('p', { class: 'auth-foot' }, h('button', { type: 'button', onClick: () => draw() }, 'Back to log in')),
+        );
+      } catch (err) {
+        error.replaceChildren(icon('info', 18), h('span', null, err.message));
+        error.hidden = false;
+        setBusy(submit, false);
+      }
+    });
+    panel.replaceChildren(
+      h('div', { class: 'brand auth-mobile-brand' }),
+      h('h2', null, 'Forgot your password?'),
+      h('p', { class: 'sub' }, 'We’ll email you a link to choose a new one. Kids: ask your parent to reset your PIN.'),
+      form,
+      h('p', { class: 'auth-foot' }, h('button', { type: 'button', onClick: () => draw() }, 'Back to log in')),
+    );
+    queueMicrotask(() => mail.input.focus());
+  }
+
+  /** The page the emailed link opens: choose a new password. */
+  function resetStep(token, message = null) {
+    const pw = passwordField({ label: 'New password', autocomplete: 'new-password', hint: 'At least 8 characters.', autofocus: true });
+    const error = h('div', { class: 'form-error', role: 'alert', hidden: !message }, message ? [icon('info', 18), h('span', null, message)] : []);
+    const submit = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'submit' }, 'Save new password');
+    const form = h('form', { class: 'stack', novalidate: true }, error, pw.el, submit);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      error.hidden = true;
+      setBusy(submit, true);
+      try {
+        await api.post('/auth/reset', { token, password: pw.input.value });
+        notice = 'Your password was changed. Log in with the new one.';
+        draw();
+      } catch (err) {
+        error.replaceChildren(icon('info', 18), h('span', null, err.message));
+        error.hidden = false;
+        setBusy(submit, false);
+        if (err.code === 'reset_invalid') form.replaceWith(h('p', { class: 'auth-foot' }, emailOn ? h('button', { type: 'button', onClick: () => forgotStep() }, 'Get a new link') : 'Ask for a new link.'));
+      }
+    });
+    panel.replaceChildren(h('div', { class: 'brand auth-mobile-brand' }), h('h2', null, 'Choose a new password'), h('p', { class: 'sub' }, 'You’ll be signed out everywhere else.'), form, h('p', { class: 'auth-foot' }, h('button', { type: 'button', onClick: () => draw() }, 'Back to log in')));
+    queueMicrotask(() => pw.input.focus());
+  }
+
   /** "$5–$1,000 at a time", from the server's own limits so this text can't drift from them. */
   const limitsText = () => {
     const l = state.config?.limits;
@@ -145,9 +208,11 @@ export function renderAuth({ onAuthed, notice }) {
       autocomplete: isSignup ? 'new-password' : 'current-password',
       hint: isSignup ? 'At least 8 characters.' : undefined,
     });
-    const submit = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'submit' }, isSignup ? (plan === 'real' ? 'Continue to add my card' : 'Create my account') : isParent ? 'Log in' : "Let's go!");
-    const planChoice = isSignup ? planPicker() : null;
-    for (const [field, key] of [[name, 'name'], [id, 'id'], [pw, 'pw']]) {
+    const submit = h('button', { class: 'btn btn-primary btn-lg btn-block', type: 'submit' }, isSignup ? (joining ? 'Join the family' : plan === 'real' ? 'Continue to add my card' : 'Create my account') : isParent ? 'Log in' : "Let's go!");
+    const planChoice = isSignup && !joining ? planPicker() : null;
+    const invite = isSignup && joining ? textField({ label: 'Invite code', placeholder: 'ABCDE-FGH23', autocomplete: 'off', maxlength: 20, hint: 'From the parent who invited you. You’ll join their family and see the same kids.' }) : null;
+    if (invite) invite.input.setAttribute('autocapitalize', 'characters');
+    for (const [field, key] of [[name, 'name'], [id, 'id'], [pw, 'pw'], [invite, 'invite']]) {
       if (!field) continue;
       field.input.value = typed[key];
       field.input.addEventListener('input', () => (typed[key] = field.input.value));
@@ -162,6 +227,7 @@ export function renderAuth({ onAuthed, notice }) {
       name?.el,
       id.el,
       pw.el,
+      invite?.el,
       submit,
     );
     form.addEventListener('submit', async (e) => {
@@ -170,9 +236,11 @@ export function renderAuth({ onAuthed, notice }) {
       setBusy(submit, true);
       try {
         const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        if (isSignup && plan === 'real' && !agreed) throw new Error('Please tick the box to confirm you understand how real-money accounts work.');
+        if (isSignup && !joining && plan === 'real' && !agreed) throw new Error('Please tick the box to confirm you understand how real-money accounts work.');
         const result = isSignup
-          ? await api.post('/auth/register', { name: name.input.value, email: id.input.value, password: pw.input.value, timezone: tz, plan, agree: plan === 'real' ? agreed : undefined })
+          ? await api.post('/auth/register', joining
+              ? { name: name.input.value, email: id.input.value, password: pw.input.value, timezone: tz, inviteCode: invite.input.value }
+              : { name: name.input.value, email: id.input.value, password: pw.input.value, timezone: tz, plan, agree: plan === 'real' ? agreed : undefined })
           : await api.post('/auth/login', { role, identifier: id.input.value, password: pw.input.value });
         // A parent with two-factor on gets a ticket instead of a session: ask for the code next.
         if (result.needsTwoFactor) return twoFactorStep(result.ticket);
@@ -191,19 +259,22 @@ export function renderAuth({ onAuthed, notice }) {
       ),
     );
 
-    const heading = isSignup ? 'Create your family bank' : isParent ? 'Welcome back' : 'Hi there! 👋';
-    const sub = isSignup ? (plan === 'real' ? 'Next you’ll add a card. It takes a minute.' : 'Free to try. Add your kids in a minute.') : isParent ? 'Log in to manage your family’s money.' : 'Log in with the username and PIN your parent gave you.';
+    const heading = isSignup ? (joining ? 'Join your family' : 'Create your family bank') : isParent ? 'Welcome back' : 'Hi there! 👋';
+    const sub = isSignup ? (joining ? 'Make your own login to help look after the kids.' : plan === 'real' ? 'Next you’ll add a card. It takes a minute.' : 'Free to try. Add your kids in a minute.') : isParent ? 'Log in to manage your family’s money.' : 'Log in with the username and PIN your parent gave you.';
     panel.replaceChildren(
       h('div', { class: 'brand auth-mobile-brand' }),
       tabs,
       h('h2', null, heading),
       h('p', { class: 'sub' }, sub),
       form,
+      isParent && !isSignup && emailOn ? h('p', { class: 'auth-foot' }, h('button', { type: 'button', onClick: () => forgotStep() }, 'Forgot your password?')) : null,
       isParent
         ? h('p', { class: 'auth-foot' }, isSignup ? 'Already have an account? ' : 'New to Nestly? ', h('button', { type: 'button', onClick: () => { mode = isSignup ? 'login' : 'signup'; draw(); } }, isSignup ? 'Log in' : 'Create an account'))
         : h('p', { class: 'auth-foot' }, 'Forgot your PIN? Ask your parent to reset it.'),
+      isSignup ? h('p', { class: 'auth-foot' }, joining ? 'Starting a new family instead? ' : 'Joining someone else’s family? ', h('button', { type: 'button', onClick: () => { joining = !joining; draw(); } }, joining ? 'Create a new account' : 'Use an invite code')) : null,
     );
   }
-  draw();
+  if (reset) resetStep(reset);
+  else draw();
   return root;
 }

@@ -18,10 +18,10 @@ export const goalsView = defineView({
       { class: 'stack-lg' },
       h('header', { class: 'page-head', style: { marginBottom: '0' } },
         h('div', null, h('h1', null, 'My goals'), h('p', null, d.kid.savedCents ? `${money(d.kid.savedCents)} saved so far` : 'Save up for something awesome.')),
-        h('button', { class: 'btn btn-accent', onClick: () => newGoalDialog({ kid: d.kid, onDone: soft }) }, icon('plus', 18), 'New goal')),
+        h('button', { class: 'btn btn-accent', onClick: () => newGoalDialog({ kid: d.kid, today: d.today, onDone: soft }) }, icon('plus', 18), 'New goal')),
       active.length
-        ? h('div', { class: 'grid grid-2' }, active.map((g) => goalCard(g, d.kid, { onChange: soft })))
-        : h('div', { class: 'card' }, emptyState({ emoji: '🎯', title: 'No goals yet', text: 'Pick something you want, set a target, and start saving.', action: h('button', { class: 'btn btn-accent btn-lg', onClick: () => newGoalDialog({ kid: d.kid, onDone: soft }) }, icon('plus', 20), 'Make a goal') })),
+        ? h('div', { class: 'grid grid-2' }, active.map((g) => goalCard(g, d.kid, { onChange: soft, today: d.today })))
+        : h('div', { class: 'card' }, emptyState({ emoji: '🎯', title: 'No goals yet', text: 'Pick something you want, set a target, and start saving.', action: h('button', { class: 'btn btn-accent btn-lg', onClick: () => newGoalDialog({ kid: d.kid, today: d.today, onDone: soft }) }, icon('plus', 20), 'Make a goal') })),
       done.length
         ? h('section', null,
             h('div', { class: 'section-head' }, h('h2', null, 'Goals I reached 🏆')),
