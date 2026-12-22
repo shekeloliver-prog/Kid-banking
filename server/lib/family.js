@@ -22,16 +22,17 @@ export function createFamily(core) {
     ...(r.parent_name ? { from: r.parent_name } : {}),
   });
 
-  async function sendKudos(parentId, kidId, { emoji, message }) {
+  /** `parentId` is the family; `senderId` is the parent who actually sent it (a co-parent, say). */
+  async function sendKudos(parentId, kidId, { emoji, message }, senderId = parentId) {
     return atomic(async () => {
       const kid = await ownKid(parentId, kidId);
-      const parent = await getUser(parentId);
+      const parent = await getUser(senderId);
       const since = new Date(clock().getTime() - DAY_MS).toISOString();
       const recent = (await q('SELECT COUNT(*) AS n FROM kudos WHERE kid_id = ? AND created_at > ?').get(kidId, since)).n;
       if (recent >= MAX_CHEERS_PER_KID_PER_DAY) {
         throw new HttpError(429, 'enough_cheers', `${kid.name} has had a lot of cheers today. Save some for tomorrow!`);
       }
-      const info = await q('INSERT INTO kudos (parent_id, kid_id, emoji, message, created_at) VALUES (?, ?, ?, ?, ?)').run(parentId, kidId, emoji, message, nowIso());
+      const info = await q('INSERT INTO kudos (parent_id, kid_id, emoji, message, created_at) VALUES (?, ?, ?, ?, ?)').run(senderId, kidId, emoji, message, nowIso());
       await notify(kidId, { icon: emoji, title: `${parent.name} sent you a cheer!`, body: message, link: '#/' });
       return Number(info.lastInsertRowid);
     });

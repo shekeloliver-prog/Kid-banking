@@ -74,13 +74,13 @@ function mountApp({ user, unread, pending }) {
   startPolling();
 }
 
-function showAuth(notice) {
+function showAuth(notice, opts = {}) {
   stopPolling();
   current = null;
   state.user = null;
   clearStateListeners();
   document.title = 'Nestly – family banking';
-  app.replaceChildren(renderAuth({ notice, onAuthed: (me) => { location.hash = '#/'; mountApp(me); } }));
+  app.replaceChildren(renderAuth({ notice, ...opts, onAuthed: (me) => { location.hash = '#/'; mountApp(me); } }));
 }
 
 async function logout() {
@@ -172,7 +172,13 @@ function showSetupProblem(err) {
     const [session, config] = await Promise.all([api.get('/session'), api.get('/config').catch(() => null)]);
     state.config = config ?? { payments: { available: false } };
     if (session.user) mountApp(session);
-    else showAuth(takeNotice());
+    else {
+      // Links people are sent: "#/reset/<token>" from a password-reset email and "#/join/<code>" from a co-parent invite.
+      // The part after # never reaches the server. It's cleared from the address bar right away.
+      const link = /^#\/(reset|join)\/([A-Za-z0-9_-]{6,100})$/.exec(location.hash);
+      if (link) history.replaceState(null, '', `${location.pathname}#/`);
+      showAuth(takeNotice(), link ? (link[1] === 'reset' ? { reset: link[2] } : { join: link[2] }) : {});
+    }
   } catch (err) {
     // /api/session is public and always answers 200 when the server is healthy, so ANY failure here means the
     // server side isn't working. Say so, rather than showing a sign-in form that can't succeed.

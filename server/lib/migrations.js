@@ -177,4 +177,67 @@ export const MIGRATIONS = [
       `ALTER TABLE chores ADD COLUMN reminded_on TEXT`,
     ],
   },
+  {
+    version: 6,
+    name: 'co-parents, email, goal dates, chore offers',
+    statements: [
+      // A second parent shares the family. The owner stays the family's single account (balance, kids, plan, cards); a
+      // co-parent is their own login whose family_owner_id points at the owner.
+      `ALTER TABLE users ADD COLUMN family_owner_id INTEGER REFERENCES users(id)`,
+      `CREATE INDEX IF NOT EXISTS users_family_owner ON users(family_owner_id)`,
+      // Which co-parent did it, shown next to the entry. Only set for co-parents (the owner's own actions need no label).
+      `ALTER TABLE transactions ADD COLUMN actor_id INTEGER`,
+      `CREATE TABLE IF NOT EXISTS family_invites (
+         id         INTEGER PRIMARY KEY AUTOINCREMENT,
+         owner_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         code_hash  TEXT NOT NULL UNIQUE,
+         created_at TEXT NOT NULL,
+         expires_at TEXT NOT NULL,
+         used_at    TEXT,
+         used_by    INTEGER
+       )`,
+      `CREATE INDEX IF NOT EXISTS family_invites_owner ON family_invites(owner_id)`,
+      // Email: which alerts a parent wants, password-reset links (hashed), and an outbox so nothing is ever sent from inside a
+      // database transaction.
+      `ALTER TABLE users ADD COLUMN email_prefs TEXT`,
+      `ALTER TABLE users ADD COLUMN last_digest_week TEXT`,
+      `CREATE TABLE IF NOT EXISTS password_resets (
+         token_hash TEXT PRIMARY KEY,
+         user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         created_at TEXT NOT NULL,
+         expires_at TEXT NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets(user_id)`,
+      `CREATE TABLE IF NOT EXISTS email_outbox (
+         id         INTEGER PRIMARY KEY AUTOINCREMENT,
+         user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         to_email   TEXT NOT NULL,
+         kind       TEXT NOT NULL,
+         subject    TEXT NOT NULL,
+         body       TEXT NOT NULL,
+         created_at TEXT NOT NULL,
+         sent_at    TEXT,
+         attempts   INTEGER NOT NULL DEFAULT 0,
+         last_error TEXT
+       )`,
+      `CREATE INDEX IF NOT EXISTS email_outbox_pending ON email_outbox(sent_at, id)`,
+      // A savings goal can have a date to reach it by.
+      `ALTER TABLE goals ADD COLUMN target_date TEXT`,
+      // A kid can offer to do a job for a price; the parent accepts (which makes the chore) or declines.
+      `CREATE TABLE IF NOT EXISTS chore_offers (
+         id            INTEGER PRIMARY KEY AUTOINCREMENT,
+         kid_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         title         TEXT NOT NULL,
+         emoji         TEXT NOT NULL,
+         reward_cents  INTEGER NOT NULL CHECK (reward_cents > 0),
+         note          TEXT,
+         status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'declined', 'cancelled')),
+         response_note TEXT,
+         chore_id      INTEGER,
+         created_at    TEXT NOT NULL,
+         decided_at    TEXT
+       )`,
+      `CREATE INDEX IF NOT EXISTS chore_offers_kid ON chore_offers(kid_id, id DESC)`,
+    ],
+  },
 ];

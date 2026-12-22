@@ -74,6 +74,16 @@ a provider id, the brand, last four digits and expiry. See *Real-money accounts 
 - **House rules** — up to 8 family rules that show on every kid's home screen; kids get a heads-up when they change.
 - **Search the activity feed** by name, note or category, narrow it to money in or out and the last 7/30/90 days;
   the CSV export follows whatever you've filtered.
+- **Share the family with another parent** — invite a **co-parent** with a one-time code (good for 7 days; up to 3 co-parents). They get their own
+  login, password and two-factor, see the same kids and money, and can do everything day to day: send money, answer requests, run chores, chip in.
+  Entries they make say "by <name>", and the other parents are told. Only the **account owner** can add cards, download or delete the family's data,
+  remove kids, or remove people; a co-parent can leave on their own. A co-parent of a real-money family never touches the card.
+- **Email** (when the site has it set up) — a **forgot-password link** for parents, and optional **alerts** (a kid asks for money, finishes a chore, an
+  allowance can't be paid, a chore is overdue; at most a few an hour) and a **Monday summary** of last week. Both are off until you turn them on.
+- **Coming up** — one calendar of allowance days, chores with due dates and goal dates, for the next 2 weeks to 2 months.
+- **Chip in** to a kid's savings goal with your own money, straight from their page (never more than the goal still needs).
+- **Job offers** — kids can offer to do a job for a price; you say yes (change the price or add a due date if you like, and it becomes an ordinary
+  chore) or not now.
 - **Your account, your data** — see every device you're signed in on and sign any of them out, **download everything**
   your family has put into Nestly as a JSON file (never including passwords), or **delete the account** and all of its data.
 - **Install it** on a phone or desktop as an app, and choose light, dark or match-my-device, larger text, or reduced motion.
@@ -83,7 +93,9 @@ a provider id, the brand, last four digits and expiry. See *Real-money accounts 
 - See their balance, upcoming allowance and how much they can still spend this week.
 - **Spend** (record a purchase by category), **ask** a parent for money, and **save** toward goals
   with progress rings — hit the target and buy it, with confetti.
-- **Chores** to earn money, with a big *I did it!* button and a record of what they've earned.
+- **Chores** to earn money, with a big *I did it!* button and a record of what they've earned, and **Offer a job** to propose one of their own.
+- **Goals with a date** — pick when you want something and Nestly shows how many days are left and about how much to save each week.
+- **Coming up** — allowance days, chores to finish and goal dates, with the next few right on the home screen.
 - **Levels and weekly quests** — XP from chores, lessons, goals, badges and quests raises a level (Egg, Hatchling… up to Legend). Each week
   brings three quests (like "learn two lessons" or "save toward a goal"). Higher levels unlock extra avatars. It never touches money, and XP is
   worked out from what you've actually done, so it can't be double counted.
@@ -105,6 +117,7 @@ server/
   seed.js           builds the demo family by replaying real operations on a moving clock
   lib/bank.js       the banking engine — every money movement is one SQLite transaction
   lib/chores.js, badges.js, insights.js   feature modules that plug into the engine
+  lib/coparents.js, email.js, planning.js   co-parents and invites; email (reset links, alerts, summary); goal dates, chip-in, calendar and job offers
   lib/migrations.js versioned schema changes (applied once, race-safe, in one transaction)
   lib/auth.js       scrypt password hashing, sessions, login throttling
   config.js         picks the database from the environment
@@ -148,10 +161,27 @@ allowance, not a backlog.
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | _unset_ | Use a hosted Turso database instead of a local file |
 | `CRON_SECRET` | _unset_ | Enables `/api/cron/allowances` (called daily by Vercel Cron) |
 | `DATA_KEY` | _unset_ | 32 random bytes as base64 (`openssl rand -base64 32`). When set, two-factor secrets are encrypted in the database (AES-256-GCM). A malformed value stops the server on purpose. If you set it, keep it: without the key those secrets can't be read, and changing it means parents sign in with a recovery code and turn two-factor back on |
+| `APP_URL` | _unset_ | Your site's address, like `https://nestly.example.com` (no path). Required for email: it goes into password-reset links, and is never guessed from a request |
+| `RESEND_API_KEY` / `EMAIL_FROM` | _unset_ | Turn on email through [Resend](https://resend.com): the API key and the address to send from, like `Nestly <hello@yourdomain.com>` (the domain has to be verified with Resend). With these and `APP_URL` set, Nestly offers forgot-password and email settings; without them the app works the same and says email isn't set up |
+| `EMAIL_PROVIDER` | _unset_ | `demo` prints emails to the server console instead of sending them. For trying things locally (needs `APP_URL` too). Don't use it on a public site: reset links would land in your logs |
 | `PAYMENTS_PROVIDER` | _unset_ | `demo` offers pretend cards so real-money accounts can be tried without Stripe |
 | `STRIPE_SECRET_KEY` / `STRIPE_PUBLISHABLE_KEY` | _unset_ | Stripe keys that turn on real-money accounts (`sk_test_`/`pk_test_` for test mode) |
 | `ALLOW_LIVE_PAYMENTS` | _unset_ | Must be `yes` for live (`sk_live_`) Stripe keys to be used. Read *Real-money accounts and cards* first |
 | `TRUST_PROXY` | `0` | Number of trusted proxies in front of the app (see *Deploy*). Makes cookies `Secure` behind TLS and reads client IPs from `X-Forwarded-For` |
+
+### Email (optional)
+
+Email is off until you give it a sender. With [Resend](https://resend.com): verify a domain there, then set `RESEND_API_KEY`, `EMAIL_FROM`
+(an address on that domain) and `APP_URL` (your site's address). After that the sign-in page offers **Forgot your password?** for parents, and
+each parent gets an **Email** card in Settings with a *Send me a test email* button, so you can check it works before relying on it.
+
+- Password-reset links are sent straight away and are never stored (only a hash of the link is kept). A link works once, for an hour, and only the newest
+  one works. The reply to "forgot password" is the same whether or not the address has an account. Changing a password this way signs every device out,
+  and two-factor still applies at the next sign-in.
+- Alerts and the Monday summary are optional per parent, and queued in a table so nothing is ever sent from inside a money transaction. If the email
+  service is down, they wait and go out later (the scheduled job retries, and one failure ends a run so a request never waits on a dead service).
+- Kids don't have email. A kid who forgets a PIN asks a parent to reset it.
+- Nestly has only been tested against a stand-in for Resend, not the real service, so use the test email first.
 
 ## Real-money accounts and cards
 
@@ -256,7 +286,7 @@ still due, so it can never pay twice.
 Schema changes live in `server/lib/migrations.js` as numbered steps. On startup each one runs at most once per database, inside a
 single write transaction that also records it in `schema_migrations`, so two instances starting at the same time can't both apply it.
 Existing accounts, balances and history are never reset. To change the schema, append a new entry — never edit an old one.
-The current version is 5 (levels and quests, two-factor sign-in, kid login controls and chore due dates, on top of account types and cards, lessons, cheers, house rules and device names).
+The current version is 6 (co-parents, email, goal dates and job offers, on top of levels and quests, two-factor sign-in, kid login controls, chore due dates, account types and cards, lessons, cheers, house rules and device names).
 
 ## Tests
 
@@ -271,4 +301,4 @@ cash-out, no webhooks, no KYC and no compliance work. See *What is and isn't bui
 
 ## Ideas for next
 
-Cash-out and refunds, Stripe webhooks, email/SMS alerts, and multiple parents per family.
+Cash-out and refunds, Stripe webhooks, text-message alerts, and a way to hand a family over to a different owner.

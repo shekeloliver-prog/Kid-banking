@@ -4,6 +4,7 @@ import { api } from '../../api.js';
 import { defineView } from '../../view.js';
 import { money, REPEAT_LABEL, timeAgo, formatDay } from '../../format.js';
 import { pill, emptyState, toast } from '../../ui.js';
+import { offerDialog, offersCard } from './offers.js';
 
 /** One chore as a big friendly card with the right action for where it's at. */
 export function choreCard(c, { parentName, onChange }) {
@@ -44,8 +45,8 @@ export const kidChoresView = defineView({
   title: 'Chores',
   autoRefresh: true,
   load: async () => {
-    const [chores, overview] = await Promise.all([api.get('/kid/chores'), api.get('/kid/overview')]);
-    return { ...chores, parentName: overview.parentName };
+    const [chores, overview, offers] = await Promise.all([api.get('/kid/chores'), api.get('/kid/overview'), api.get('/kid/offers')]);
+    return { ...chores, parentName: overview.parentName, kid: overview.kid, offers: offers.items };
   },
   render: (d, { refresh }) => {
     const soft = () => refresh({ silent: true });
@@ -57,10 +58,11 @@ export const kidChoresView = defineView({
     return h(
       'div',
       { class: 'stack-lg' },
-      h('header', { class: 'page-head', style: { marginBottom: '0' } }, h('div', null, h('h1', null, 'My chores'), h('p', null, d.earnedCents ? `You’ve earned ${money(d.earnedCents)} so far 💪` : 'Do a chore, tap the button, get paid.'))),
+      h('header', { class: 'page-head', style: { marginBottom: '0' } }, h('div', null, h('h1', null, 'My chores'), h('p', null, d.earnedCents ? `You’ve earned ${money(d.earnedCents)} so far 💪` : 'Do a chore, tap the button, get paid.')), h('button', { class: 'btn btn-accent', onClick: () => offerDialog({ kid: d.kid, onDone: soft }) }, icon('hand', 18), 'Offer a job')),
       d.chores.length
         ? h('div', { class: 'stack-sm' }, [...open, ...done].map((c) => choreCard(c, { parentName: d.parentName, onChange })))
         : h('div', { class: 'card' }, emptyState({ emoji: '🧹', title: 'No chores right now', text: `When ${d.parentName} adds a chore you can earn money for, it shows up here.` })),
+      offersCard(d.offers, { onChange }),
       d.recent.length
         ? h(
             'section',

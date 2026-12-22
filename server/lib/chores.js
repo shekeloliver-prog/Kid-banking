@@ -12,7 +12,7 @@ const MAX_ACTIVE_CHORES = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function createChores(core) {
-  const { q, atomic, notify, transfer, getUser, ownKid, nowIso, clock, parentZone, notFound } = core;
+  const { q, atomic, notify, transfer, getUser, ownKid, nowIso, clock, parentZone, notFound, actorName } = core;
 
   const choreDto = (c, today = null) => ({
     id: c.id,
@@ -106,7 +106,7 @@ export function createChores(core) {
       if (a.state === 'pending') throw new HttpError(409, 'already_claimed', 'You already told your parent about this one!');
       if (a.state === 'cooldown') throw new HttpError(400, 'not_yet', a.reason);
       const info = await q('INSERT INTO chore_claims (chore_id, kid_id, reward_cents, created_at) VALUES (?, ?, ?, ?)').run(choreId, kidId, chore.reward_cents, nowIso());
-      await notify(kid.parent_id, { icon: chore.emoji, title: `${kid.name} finished “${chore.title}”`, body: `Approve to pay ${money(chore.reward_cents)}`, link: '#/requests' });
+      await notify(kid.parent_id, { mail: true, family: true, icon: chore.emoji, title: `${kid.name} finished “${chore.title}”`, body: `Approve to pay ${money(chore.reward_cents)}`, link: '#/requests' });
       return info.lastInsertRowid;
     });
   }
@@ -136,11 +136,16 @@ export function createChores(core) {
       await q('UPDATE chore_claims SET status = ?, response_note = ?, decided_at = ? WHERE id = ?').run(approve ? 'approved' : 'rejected', responseNote, nowIso(), claimId);
       await notify(claim.kid_id, {
         icon: approve ? '🎉' : '🔁',
-        title: approve ? `${parent.name} paid you ${money(claim.reward_cents)} for “${claim.title}”` : `“${claim.title}” needs another look`,
+        title: approve ? `${actorName(parent)} paid you ${money(claim.reward_cents)} for “${claim.title}”` : `“${claim.title}” needs another look`,
         body: responseNote || (approve ? 'Nice work!' : 'Give it another try.'),
         link: '#/chores',
       });
       if (approve) await core.awardBadges(claim.kid_id);
+      await core.tellOtherParents(parentId, {
+        icon: approve ? '✅' : '🔁',
+        title: `${actorName(parent)} ${approve ? `paid ${claim.kid_name} ${money(claim.reward_cents)} for` : 'sent back'} “${claim.title}”`,
+        link: '#/chores',
+      });
       return { balanceCents: (await getUser(parentId)).balance_cents };
     });
   }
@@ -242,7 +247,7 @@ export function createChores(core) {
         if (!won.changes) return;
         sent++;
         if (tag.startsWith('due:')) await notify(c.kid_id, { icon: c.emoji, title: `Due today: ${c.title}`, body: 'Tap “I did it!” when it’s finished.', link: '#/chores' });
-        else await notify(c.parent_id, { icon: '⏰', title: `${c.kid_name} hasn’t finished “${c.title}” yet`, body: 'It was due yesterday or earlier.', link: '#/chores' });
+        else await notify(c.parent_id, { mail: true, family: true, icon: '⏰', title: `${c.kid_name} hasn’t finished “${c.title}” yet`, body: 'It was due yesterday or earlier.', link: '#/chores' });
       });
     }
     return sent;

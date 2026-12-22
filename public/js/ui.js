@@ -284,7 +284,7 @@ export function txRow(tx, view) {
   const d = describeTx(tx, view);
   const amountClass = d.neutral ? 'muted' : tx.amountCents > 0 ? 'pos' : tx.amountCents < 0 ? 'neg' : '';
   const sign = d.neutral ? '' : tx.amountCents > 0 ? '+' : tx.amountCents < 0 ? '−' : '';
-  const sub = [d.sub, timeOnly(tx.createdAt)].filter(Boolean).join(' · ');
+  const sub = [d.sub, tx.by ? `by ${tx.by}` : null, timeOnly(tx.createdAt)].filter(Boolean).join(' · ');
   return h(
     'div',
     { class: 'row' },

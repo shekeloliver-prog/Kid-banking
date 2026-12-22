@@ -117,8 +117,9 @@ export async function lookupSession(db, token, now = new Date()) {
   const hash = sha256(token);
   const row = await db.get(
     `SELECT u.*, s.last_seen AS session_last_seen, COALESCE(p.plan, u.plan) AS family_plan,
-            (SELECT COUNT(*) FROM payment_methods m WHERE m.parent_id = COALESCE(u.parent_id, u.id)) AS family_cards
-     FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN users p ON p.id = u.parent_id
+            COALESCE(u.parent_id, u.family_owner_id, u.id) AS family_id,
+            (SELECT COUNT(*) FROM payment_methods m WHERE m.parent_id = COALESCE(u.parent_id, u.family_owner_id, u.id)) AS family_cards
+     FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN users p ON p.id = COALESCE(u.parent_id, u.family_owner_id)
      WHERE s.token_hash = ? AND s.expires_at > ? AND u.login_locked = 0`, // a paused kid's sessions are dead, even one created while the pause was being set
     [hash, now.toISOString()],
   );

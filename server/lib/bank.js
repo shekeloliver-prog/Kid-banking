@@ -23,6 +23,10 @@ import { createPayments } from './payments.js';
 import { createProgress } from './progress.js';
 import { createSecurity } from './security.js';
 import { createRecap } from './recap.js';
+import { createCoParents } from './coparents.js';
+import { createMail } from './email.js';
+import { createPlanning, goalPlan } from './planning.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export const KID_ONLY_KINDS = ['spend', 'goal_save', 'goal_release', 'goal_purchase'];
 export const MAX_DEPOSIT_CENTS = 50_000; // $500 of practice money at a time
@@ -36,7 +40,7 @@ const CATEGORY_EMOJI = { food: '🍕', games: '🎮', toys: '🧸', books: '📚
 const notFound = (what = 'That') => new HttpError(404, 'not_found', `${what} wasn't found.`);
 
 /** `payments` is the card provider (see payments.js) or null when card payments aren't set up. */
-export function createBank(db, clock = () => new Date(), { payments = null, dataKey = null } = {}) {
+export function createBank(db, clock = () => new Date(), { payments = null, dataKey = null, mail = null } = {}) {
   const q = (sql) => ({
     get: (...args) => db.get(sql, args),
     all: (...args) => db.all(sql, args),
@@ -45,6 +49,13 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
   const nowIso = () => clock().toISOString();
   const atomic = (fn) => db.atomic(fn);
 
+  // The parent behind the current request, so a money move can say who did it and tell the other parents.
+  const actorStore = new AsyncLocalStorage();
+  const actor = () => actorStore.getStore() ?? null;
+  /** Runs fn as this parent: `{ id, name, coParent }`. */
+  const runAs = (who, fn) => actorStore.run(who, fn);
+  const actorName = (parent) => actor()?.name ?? parent.name;
+
   // ───────────────────────── low-level ledger ─────────────────────────
 
   async function post(userId, { kind, amount, delta = amount, counterparty = null, note = null, category = null, goalId = null }) {
@@ -52,35 +63,50 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
     if (!u) throw notFound('Account');
     if (u.balance_cents + delta < 0) throw new HttpError(400, 'insufficient_funds', 'Not enough money for that.');
     if (delta !== 0) await q('UPDATE users SET balance_cents = balance_cents + ? WHERE id = ?').run(delta, userId);
+    const by = actor()?.coParent ? actor().id : null; // only a co-parent's actions carry a "by"
     const info = await q(
-      `INSERT INTO transactions (user_id, kind, amount_cents, counterparty_id, counterparty_name, note, category, goal_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(userId, kind, amount, counterparty?.id ?? null, counterparty?.name ?? null, note, category, goalId, nowIso());
+      `INSERT INTO transactions (user_id, kind, amount_cents, counterparty_id, counterparty_name, note, category, goal_id, actor_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(userId, kind, amount, counterparty?.id ?? null, counterparty?.name ?? null, note, category, goalId, by, nowIso());
     return Number(info.lastInsertRowid);
   }
 
   async function transfer(from, to, amount, { fromKind, toKind, note = null }) {
     await post(from.id, { kind: fromKind, amount: -amount, counterparty: to, note });
-    await post(to.id, { kind: toKind, amount, counterparty: from, note });
+    // A kid sees which parent it was, even when that's a co-parent acting on the owner's account.
+    await post(to.id, { kind: toKind, amount, counterparty: from.role === 'parent' ? { id: from.id, name: actorName(from) } : from, note });
   }
 
-  async function notify(userId, { icon = '🔔', title, body = null, link = null }) {
-    await q('INSERT INTO notifications (user_id, icon, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-      userId,
-      icon,
-      title,
-      body,
-      link,
-      nowIso(),
-    );
+  /**
+   * Tells someone. With `family: true` and a family's owner as the recipient, their co-parents hear it too (what the kids do is
+   * the whole family's business). Anything else, like security notices and saved cards, stays with the one account it is about.
+   */
+  async function notify(userId, { icon = '🔔', title, body = null, link = null, mail = false, family = false }) {
+    const recipients = family ? [userId, ...(await coParentIds(userId))] : [userId];
+    for (const to of recipients) {
+      await q('INSERT INTO notifications (user_id, icon, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(to, icon, title, body, link, nowIso());
+      if (mail) await core.mail?.alert(to, { title, body });
+    }
+  }
+
+  const coParentIds = async (ownerId) => (await q('SELECT id FROM users WHERE family_owner_id = ?').all(ownerId)).map((r) => r.id);
+
+  /** Lets the OTHER parents in a family know what one of them just did. */
+  async function tellOtherParents(familyId, { icon = '👪', title, body = null, link = null }) {
+    const me = actor();
+    if (!me) return;
+    for (const id of [familyId, ...(await coParentIds(familyId))]) {
+      if (id === me.id) continue;
+      await q('INSERT INTO notifications (user_id, icon, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, icon, title, body, link, nowIso());
+    }
   }
 
   // A user plus their FAMILY's plan and card count (a kid's plan is their parent's), so one row answers "may this person use the app yet?".
   const getUser = (id) =>
     q(
-      `SELECT u.*, COALESCE(p.plan, u.plan) AS family_plan,
-              (SELECT COUNT(*) FROM payment_methods m WHERE m.parent_id = COALESCE(u.parent_id, u.id)) AS family_cards
-       FROM users u LEFT JOIN users p ON p.id = u.parent_id WHERE u.id = ?`,
+      `SELECT u.*, COALESCE(p.plan, u.plan) AS family_plan, COALESCE(u.parent_id, u.family_owner_id, u.id) AS family_id,
+              (SELECT COUNT(*) FROM payment_methods m WHERE m.parent_id = COALESCE(u.parent_id, u.family_owner_id, u.id)) AS family_cards
+       FROM users u LEFT JOIN users p ON p.id = COALESCE(u.parent_id, u.family_owner_id) WHERE u.id = ?`,
     ).get(id);
 
   async function ownKid(parentId, kidId) {
@@ -190,6 +216,9 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
         kidId,
       );
       for (const n of notes) await notify(kidId, { ...n, link: '#/' });
+      if (notes.length || 'weeklyLimitCents' in input || 'maxRequestCents' in input) {
+        await tellOtherParents(parentId, { icon: '⚙️', title: `${actorName(await getUser(parentId))} changed ${kid.name}’s settings`, link: `#/kid/${kidId}` });
+      }
       return controlsDto(await controlsRow(kidId));
     });
   }
@@ -229,10 +258,11 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       await transfer(parent, kid, amount, { fromKind: 'send', toKind: 'receive', note });
       await notify(kid.id, {
         icon: '💸',
-        title: `${parent.name} sent you ${money(amount)}`,
+        title: `${actorName(parent)} sent you ${money(amount)}`,
         body: note,
         link: '#/',
       });
+      await tellOtherParents(parentId, { icon: '💸', title: `${actorName(parent)} sent ${kid.name} ${money(amount)}`, body: note, link: '#/activity' });
       return { balanceCents: (await getUser(parentId)).balance_cents, kidBalanceCents: (await getUser(kidId)).balance_cents };
     });
   }
@@ -247,10 +277,11 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       await transfer(kid, parent, amount, { fromKind: 'takeback_out', toKind: 'takeback_in', note });
       await notify(kid.id, {
         icon: '↩️',
-        title: `${parent.name} took back ${money(amount)}`,
+        title: `${actorName(parent)} took back ${money(amount)}`,
         body: note,
         link: '#/activity',
       });
+      await tellOtherParents(parentId, { icon: '↩️', title: `${actorName(parent)} took back ${money(amount)} from ${kid.name}`, body: note, link: '#/activity' });
       return { balanceCents: (await getUser(parentId)).balance_cents, kidBalanceCents: (await getUser(kidId)).balance_cents };
     });
   }
@@ -268,7 +299,8 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       ).run(name, username, passwordHash, parent.id, avatar, color, parent.timezone, nowIso());
       const kidId = Number(info.lastInsertRowid);
       await q('INSERT INTO kid_controls (kid_id) VALUES (?)').run(kidId);
-      await notify(kidId, { icon: '👋', title: `Welcome to Nestly, ${name}!`, body: `${parent.name} set up your account.`, link: '#/' });
+      await notify(kidId, { icon: '👋', title: `Welcome to Nestly, ${name}!`, body: `${actorName(parent)} set up your account.`, link: '#/' });
+      await tellOtherParents(parent.id, { icon: '🧒', title: `${actorName(parent)} added ${name} to the family`, link: `#/kid/${kidId}` });
       return kidId;
     });
   }
@@ -308,6 +340,8 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       const info = await q('INSERT INTO money_requests (kid_id, amount_cents, reason, created_at) VALUES (?, ?, ?, ?)').run(kidId, amount, reason, nowIso());
       await notify(kid.parent_id, {
         icon: '🙋',
+        mail: true,
+        family: true,
         title: `${kid.name} asked for ${money(amount)}`,
         body: reason,
         link: '#/requests',
@@ -352,9 +386,15 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       );
       await notify(req.kid_id, {
         icon: approve ? '✅' : '🙅',
-        title: approve ? `${parent.name} said yes to ${money(req.amount_cents)}!` : `${parent.name} said not this time`,
+        title: approve ? `${actorName(parent)} said yes to ${money(req.amount_cents)}!` : `${actorName(parent)} said not this time`,
         body: responseNote || req.reason,
         link: '#/ask',
+      });
+      await tellOtherParents(parentId, {
+        icon: approve ? '✅' : '🙅',
+        title: `${actorName(parent)} ${approve ? 'approved' : 'declined'} ${req.kid_name}’s request for ${money(req.amount_cents)}`,
+        body: req.reason,
+        link: '#/requests',
       });
       return { balanceCents: (await getUser(parentId)).balance_cents };
     });
@@ -387,6 +427,8 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
             if (c.allowance_fail_notified !== c.allowance_next) {
               await notify(r.parent_id, {
                 icon: '⚠️',
+                        mail: true,
+                family: true,
                 title: `${r.kid_name}'s allowance is waiting`,
                 body: `You need ${money(c.allowance_cents)} in your balance to pay it. Add funds and it will go out automatically.`,
                 link: '#/funding',
@@ -445,6 +487,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       await post(kidId, { kind: 'spend', amount: -amount, category, note });
       await notify(kid.parent_id, {
         icon: CATEGORY_EMOJI[category],
+        family: true,
         title: `${kid.name} spent ${money(amount)}`,
         body: note || category[0].toUpperCase() + category.slice(1),
         link: `#/kids/${kidId}`,
@@ -459,15 +502,17 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
     return g;
   }
 
-  async function createGoal(kidId, { name, emoji, targetCents }) {
+  async function createGoal(kidId, { name, emoji, targetCents, targetDate = null }) {
     return atomic(async () => {
+      const date = await core.planning.checkGoalDate(await getUser(kidId), targetDate);
       const n = (await q("SELECT COUNT(*) AS n FROM goals WHERE kid_id = ? AND status = 'active'").get(kidId)).n;
       if (n >= MAX_ACTIVE_GOALS) throw new HttpError(400, 'limit', `You can chase up to ${MAX_ACTIVE_GOALS} goals at once.`);
-      const info = await q('INSERT INTO goals (kid_id, name, emoji, target_cents, created_at) VALUES (?, ?, ?, ?, ?)').run(
+      const info = await q('INSERT INTO goals (kid_id, name, emoji, target_cents, target_date, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
         kidId,
         name,
         emoji,
         targetCents,
+        date,
         nowIso(),
       );
       await core.awardBadges(kidId);
@@ -526,6 +571,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       });
       await notify(kid.parent_id, {
         icon: goal.emoji,
+        family: true,
         title: `${kid.name} bought "${goal.name}"`,
         body: `They saved up ${money(goal.saved_cents)} for it. 🎉`,
         link: `#/kids/${kidId}`,
@@ -547,7 +593,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
 
   // ───────────────────────── read models ─────────────────────────
 
-  const goalDto = (g) => ({
+  const goalDto = (g, today = null) => ({
     id: g.id,
     name: g.name,
     emoji: g.emoji,
@@ -556,6 +602,8 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
     status: g.status,
     createdAt: g.created_at,
     closedAt: g.closed_at,
+    targetDate: g.target_date ?? null,
+    plan: today ? goalPlan(g, today) : null,
   });
 
   const countOf = async (sql, ...args) => (await q(sql).get(...args)).n;
@@ -565,7 +613,8 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       `SELECT * FROM goals WHERE kid_id = ? AND status != 'cancelled'
        ORDER BY (status = 'active') DESC, COALESCE(closed_at, created_at) DESC, id DESC LIMIT 40`,
     ).all(kidId);
-    return rows.map(goalDto);
+    const today = dateInZone(clock(), await parentZone(await getUser(kidId)));
+    return rows.map((g) => goalDto(g, today));
   }
 
   async function kidSummary(kid) {
@@ -602,6 +651,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       category: r.category,
       goalId: r.goal_id,
       createdAt: r.created_at,
+      ...(r.actor_name ? { by: r.actor_name } : {}), // a co-parent did this on the family's account
       ...(r.owner_id ? { owner: { id: r.owner_id, name: r.owner_name, avatar: r.owner_avatar, color: r.owner_color, role: r.owner_role } } : {}),
     };
   }
@@ -654,8 +704,8 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
     where.push(...f.sql);
     args.push(...f.args);
     const rows = await q(
-      `SELECT t.*, u.id AS owner_id, u.name AS owner_name, u.avatar AS owner_avatar, u.color AS owner_color, u.role AS owner_role
-       FROM transactions t JOIN users u ON u.id = t.user_id
+      `SELECT t.*, u.id AS owner_id, u.name AS owner_name, u.avatar AS owner_avatar, u.color AS owner_color, u.role AS owner_role, a.name AS actor_name
+       FROM transactions t JOIN users u ON u.id = t.user_id LEFT JOIN users a ON a.id = t.actor_id
        WHERE ${where.join(' AND ')} ORDER BY t.id DESC LIMIT ?`,
     ).all(...args, limit + 1);
     const items = rows.slice(0, limit).map(txDto);
@@ -706,7 +756,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
   }
 
   async function parentOverview(parentId) {
-    const [parent, kidRows, depositRow, pendingRequests, recent, pendingChores, choreRow, ruleRow] = await Promise.all([
+    const [parent, kidRows, depositRow, pendingRequests, recent, pendingChores, choreRow, ruleRow, offers] = await Promise.all([
       getUser(parentId),
       q("SELECT * FROM users WHERE parent_id = ? AND role = 'kid' ORDER BY id").all(parentId),
       q("SELECT 1 AS x FROM transactions WHERE user_id = ? AND kind = 'deposit' LIMIT 1").get(parentId),
@@ -715,6 +765,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       core.chores.pendingClaimsForParent(parentId, 20),
       q("SELECT 1 AS x FROM chores WHERE parent_id = ? LIMIT 1").get(parentId),
       q('SELECT 1 AS x FROM house_rules WHERE parent_id = ? LIMIT 1').get(parentId),
+      core.planning.offersForParent(parentId),
     ]);
     const kids = await Promise.all(kidRows.map(kidSummary));
     return {
@@ -727,6 +778,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       },
       pendingRequests,
       pendingChores,
+      pendingOffers: offers.pending,
       recent: recent.items,
       onboarding: {
         funds: !!depositRow || parent.balance_cents > 0,
@@ -805,6 +857,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       progress,
       recap,
       cheers,
+      offers: await core.planning.offersForKid(kidId, 6),
       rules: rules.map((r) => r.text),
       today: dateInZone(clock(), parent.timezone),
     };
@@ -824,11 +877,12 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
   }
 
   async function pendingRequestCount(parentId) {
-    const [requests, chores] = await Promise.all([
+    const [requests, chores, offers] = await Promise.all([
       countOf("SELECT COUNT(*) AS n FROM money_requests r JOIN users k ON k.id = r.kid_id WHERE k.parent_id = ? AND r.status = 'pending'", parentId),
       countOf("SELECT COUNT(*) AS n FROM chore_claims cc JOIN chores c ON c.id = cc.chore_id WHERE c.parent_id = ? AND cc.status = 'pending'", parentId),
+      core.planning.pendingOfferCount(parentId),
     ]);
-    return requests + chores;
+    return requests + chores + offers;
   }
 
   function unreadCount(userId) {
@@ -837,7 +891,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
 
   // ───────────────────────── feature modules ─────────────────────────
   // Each module gets the same small toolbox: the transaction wrapper, ledger helpers and lookups.
-  const core = { db, q, atomic, clock, nowIso, post, transfer, notify, getUser, ownKid, controlsRow, parentZone, notFound };
+  const core = { log: console, db, q, atomic, clock, nowIso, post, transfer, notify, tellOtherParents, actor, actorName, getUser, ownKid, controlsRow, parentZone, notFound };
   core.badges = createBadges(core);
   core.awardBadges = core.badges.awardBadges;
   core.chores = createChores(core);
@@ -847,12 +901,22 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
   core.progress = createProgress(core);
   core.security = createSecurity(core, { dataKey });
   core.recap = createRecap(core);
+  core.coparents = createCoParents(core);
+  core.mail = createMail(core, mail ?? {});
+  core.saveToGoal = saveToGoal;
+  core.planning = createPlanning(core);
   core.payments = createPayments(core, payments);
   const insights = createInsights(core);
 
   /** Everything that should happen "on a schedule" (today: allowances). */
   async function runScheduled() {
-    return { allowances: await runAllowances(), reminders: await core.chores.remindDue() };
+    const result = { allowances: await runAllowances(), reminders: await core.chores.remindDue() };
+    if (core.mail.available()) {
+      result.digests = (await core.mail.sendDigests()).queued;
+      await core.mail.flush({ max: 20 });
+      await core.mail.cleanup();
+    }
+    return result;
   }
 
   return {
@@ -863,6 +927,20 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
     ...core.progress,
     ...core.security,
     ...core.recap,
+    ...core.coparents,
+    ...core.planning,
+    runAs,
+    emailAvailable: core.mail.available,
+    emailPrefs: core.mail.prefsOf,
+    setEmailPrefs: core.mail.setPrefs,
+    flushMail: core.mail.flush,
+    takeMailDirty: core.mail.takeDirty,
+    padMailResponse: core.mail.padResponse,
+    startPasswordReset: core.mail.startReset,
+    spendPasswordReset: core.mail.spendReset,
+    passwordChangedNotice: core.mail.passwordChangedNotice,
+    sendNowEmail: core.mail.sendNow,
+    coParentIds,
     ...core.payments,
     ...insights,
     exportFamily: core.data.exportFamily,

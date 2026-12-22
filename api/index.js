@@ -6,6 +6,7 @@ import { databaseFromEnv, trustProxyFromEnv } from '../server/config.js';
 import { restoreApiUrl } from '../server/lib/http.js';
 import { paymentsFromEnv } from '../server/lib/payments.js';
 import { dataKeyFromEnv } from '../server/lib/security.js';
+import { mailFromEnv } from '../server/lib/email.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,6 +23,7 @@ const app = dbConfig
       lazyAllowances: true,
       payments: paymentsFromEnv(process.env),
       dataKey: dataKeyFromEnv(process.env),
+      mail: mailFromEnv(process.env),
     })
   : null;
 

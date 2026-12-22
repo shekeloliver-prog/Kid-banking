@@ -1056,3 +1056,19 @@ html[data-motion="reduce"] .mock-1, html[data-motion="reduce"] .mock-2 { animati
 .kid-pick { max-width: 100%; text-align: left; }
 .recovery-codes { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
 .recovery-codes li { white-space: nowrap; font-size: 0.875rem; letter-spacing: 0.04em; }
+
+/* ── co-parents, invites, goal plans ── */
+.code-box {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.75rem; font-weight: 800; letter-spacing: 0.12em; text-align: center;
+  padding: 18px 12px; border-radius: var(--r); background: var(--surface-2, var(--info-soft)); border: 1.5px dashed var(--border-strong, var(--border));
+  user-select: all; overflow-wrap: anywhere;
+}
+.goal-plan { display: flex; gap: 8px; align-items: flex-start; margin: 2px 0 12px; color: var(--text-2); font-weight: 600; }
+.goal-plan .icon { flex: none; margin-top: 2px; }
+.goal-plan.neg { color: var(--neg); }
+.goal-plan.warn { color: var(--warn-ink, var(--text)); }
+.row-sub.neg { color: var(--neg); }
+@media (max-width: 480px) { .code-box { font-size: 1.375rem; } }
+.goal-plan { align-items: center; }
+.goal-plan .btn { flex: none; margin: -4px 0; }
