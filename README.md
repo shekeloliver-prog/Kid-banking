@@ -80,6 +80,13 @@ a provider id, the brand, last four digits and expiry. See *Real-money accounts 
   remove kids, or remove people; a co-parent can leave on their own. A co-parent of a real-money family never touches the card.
 - **Email** (when the site has it set up) — a **forgot-password link** for parents, and optional **alerts** (a kid asks for money, finishes a chore, an
   allowance can't be paid, a chore is overdue; at most a few an hour) and a **Monday summary** of last week. Both are off until you turn them on.
+- **Ask first** — pick an amount (from $1), and when a kid wants to spend that much or more they ask instead. You see it under *Requests*; a yes records the
+  purchase right then (the usual balance, weekly-limit and paused-spending rules are checked at that moment), a no changes nothing. Nothing is held in the
+  meantime, and buying a finished savings goal isn't affected.
+- **Save first** — choose a share (10–50%) of each allowance that goes straight into the kid's first unfinished savings goal. It's part of the allowance, not
+  extra: nothing is added, a giving goal is never the target, and with no goal the kid simply keeps all of it.
+- **Family log** — a plain record of who changed what (settings, kids, chores, house rules, who answered which request or purchase, co-parents joining and
+  leaving), kept for 6 months. Money moves are in Activity, which already says who made each one.
 - **Coming up** — one calendar of allowance days, chores with due dates and goal dates, for the next 2 weeks to 2 months.
 - **Chip in** to a kid's savings goal with your own money, straight from their page (never more than the goal still needs).
 - **Job offers** — kids can offer to do a job for a price; you say yes (change the price or add a due date if you like, and it becomes an ordinary
@@ -94,13 +101,17 @@ a provider id, the brand, last four digits and expiry. See *Real-money accounts 
 - **Spend** (record a purchase by category), **ask** a parent for money, and **save** toward goals
   with progress rings — hit the target and buy it, with confetti.
 - **Chores** to earn money, with a big *I did it!* button and a record of what they've earned, and **Offer a job** to propose one of their own.
+- **Giving goals** — a goal can be something to *give* instead of buy (an animal shelter, a gift fund). It fills the same way, and when it's reached the money is
+  given: it shows as Giving in activity and insights, and earns the Kind Heart badge. **Ask for help** on any goal to let your parents know (once a day).
+- **My money** — where your money came from and went over 7, 30 or 90 days, with your giving and saving.
 - **Goals with a date** — pick when you want something and Nestly shows how many days are left and about how much to save each week.
 - **Coming up** — allowance days, chores to finish and goal dates, with the next few right on the home screen.
 - **Levels and weekly quests** — XP from chores, lessons, goals, badges and quests raises a level (Egg, Hatchling… up to Legend). Each week
   brings three quests (like "learn two lessons" or "save toward a goal"). Higher levels unlock extra avatars. It never touches money, and XP is
   worked out from what you've actually done, so it can't be double counted.
-- **Money Smarts** — sixteen short lessons in two levels (needs vs. wants, saving, goals, spending smart, earning, giving, staying safe,
-  planning, then change, percents, ads, borrowing, value, splitting costs, skills and scams) with a three-question quiz each. Scoring happens on the server, wrong answers just mean "try again", and
+- **Money Smarts** — twenty-four short lessons in three levels (needs vs. wants, saving, goals, spending smart, earning, giving, staying safe,
+  planning; change, percents, ads, borrowing, value, splitting costs, skills and scams; then budgets, comparing prices, trade-offs, how banks work,
+  a tiny business, risk and luck, why prices change and taxes) with a three-question quiz each. Scoring happens on the server, wrong answers just mean "try again", and
   passing lessons on consecutive days builds a learning streak. Lessons never touch anyone's balance.
 - **Badges** to collect (Goal Setter, Piggy Saver, Chore Champ, Curious Mind, On a Roll, Money Whiz…).
 - **Cheers** from their parent, and the **house rules**, right on the home screen.
@@ -286,7 +297,7 @@ still due, so it can never pay twice.
 Schema changes live in `server/lib/migrations.js` as numbered steps. On startup each one runs at most once per database, inside a
 single write transaction that also records it in `schema_migrations`, so two instances starting at the same time can't both apply it.
 Existing accounts, balances and history are never reset. To change the schema, append a new entry — never edit an old one.
-The current version is 6 (co-parents, email, goal dates and job offers, on top of levels and quests, two-factor sign-in, kid login controls, chore due dates, account types and cards, lessons, cheers, house rules and device names).
+The current version is 7 (ask-first purchases, save-first, giving goals and the family log, on top of co-parents, email, goal dates and job offers, levels and quests, two-factor sign-in, kid login controls, chore due dates, account types and cards, lessons, cheers, house rules and device names).
 
 ## Tests
 

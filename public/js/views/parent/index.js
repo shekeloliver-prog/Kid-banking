@@ -10,6 +10,7 @@ import { moreView } from './more.js';
 import { recapView } from './recap.js';
 import { safetyView } from './safety.js';
 import { upcomingPage } from '../upcoming.js';
+import { logView } from './log.js';
 
 export const parentRoutes = [
   ['/', homeView],
@@ -22,6 +23,7 @@ export const parentRoutes = [
   ['/recap', recapView],
   ['/calendar', upcomingPage({ base: '/upcoming', showKid: true, subtitle: 'Allowance days, chores with due dates and goal dates.' })],
   ['/safety', safetyView],
+  ['/log', logView],
   ['/more', moreView],
   ['/funding', fundingView],
   ['/settings', settingsView],

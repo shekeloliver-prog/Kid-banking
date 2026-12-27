@@ -278,15 +278,17 @@ export function createSecurity(core, { dataKey = null } = {}) {
   /** Pauses (or resumes) a kid's ability to sign in. Pausing also signs them out everywhere right now. */
   async function setLoginLocked(parentId, kidId, locked) {
     await atomic(async () => {
-      await ownKid(parentId, kidId);
+      const kid = await ownKid(parentId, kidId);
       await q('UPDATE users SET login_locked = ? WHERE id = ?').run(locked ? 1 : 0, kidId);
       if (locked) await q('DELETE FROM sessions WHERE user_id = ?').run(kidId);
+      await core.logFamily(parentId, { icon: locked ? '⏸️' : '▶️', kidId, text: `${locked ? 'Paused' : 'Resumed'} ${kid.name}’s login` });
     });
   }
 
   async function signKidOut(parentId, kidId) {
-    await ownKid(parentId, kidId);
+    const kid = await ownKid(parentId, kidId);
     await q('DELETE FROM sessions WHERE user_id = ?').run(kidId);
+    await core.logFamily(parentId, { icon: '🔒', kidId, text: `Signed ${kid.name} out of every device` });
   }
 
   return {

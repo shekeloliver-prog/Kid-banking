@@ -76,6 +76,7 @@ export function createChores(core) {
         dueDate,
         nowIso(),
       );
+      await core.logFamily(parentId, { icon: emoji, kidId, text: `Added the chore “${title}” for ${kid.name} (${money(rewardCents)})` });
       await notify(kidId, { icon: emoji, title: `New chore: ${title}`, body: `Earn ${money(rewardCents)}${repeat === 'once' ? '' : repeat === 'daily' ? ' every day' : ' every week'}${dueDate ? ' · it has a due date' : ''}`, link: '#/chores' });
       return info.lastInsertRowid;
     });
@@ -86,12 +87,14 @@ export function createChores(core) {
     dueDate = await checkDueDate(parentId, { repeat, dueDate }, chore.due_date);
     // A changed due date gets its reminder again.
     await q('UPDATE chores SET title = ?, emoji = ?, reward_cents = ?, repeat = ?, due_date = ?, reminded_on = CASE WHEN due_date IS ? THEN reminded_on ELSE NULL END WHERE id = ?').run(title, emoji, rewardCents, repeat, dueDate, dueDate, choreId);
+    await core.logFamily(parentId, { icon: '✏️', kidId: chore.kid_id, text: `Changed the chore “${title}”${chore.reward_cents !== rewardCents ? ` (now ${money(rewardCents)})` : ''}` });
   }
 
   /** Removes a chore (history is kept). Anything still waiting on it is closed without payment. */
   async function archiveChore(parentId, choreId) {
     return atomic(async () => {
-      await ownChore(parentId, choreId);
+      const gone = await ownChore(parentId, choreId);
+      await core.logFamily(parentId, { icon: '🗑️', kidId: gone.kid_id, text: `Removed the chore “${gone.title}”` });
       await q("UPDATE chore_claims SET status = 'rejected', response_note = 'This chore was removed', decided_at = ? WHERE chore_id = ? AND status = 'pending'").run(nowIso(), choreId);
       await q("UPDATE chores SET status = 'archived' WHERE id = ?").run(choreId);
     });
@@ -141,6 +144,7 @@ export function createChores(core) {
         link: '#/chores',
       });
       if (approve) await core.awardBadges(claim.kid_id);
+      await core.logFamily(parentId, { icon: approve ? '✅' : '🔁', kidId: claim.kid_id, text: `${approve ? `Paid ${claim.kid_name} ${money(claim.reward_cents)} for` : 'Sent back'} “${claim.title}”` });
       await core.tellOtherParents(parentId, {
         icon: approve ? '✅' : '🔁',
         title: `${actorName(parent)} ${approve ? `paid ${claim.kid_name} ${money(claim.reward_cents)} for` : 'sent back'} “${claim.title}”`,

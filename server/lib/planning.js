@@ -83,6 +83,7 @@ export function createPlanning(core) {
         link: '#/goals',
       });
       await tellOtherParents(parentId, { icon: goal.emoji, title: `${actorName(parent)} chipped in ${money(amount)} for ${kid.name}’s ${goal.name}`, link: '#/activity' });
+      await core.logFamily(parentId, { icon: goal.emoji, kidId, text: `Chipped in ${money(amount)} for ${kid.name}’s “${goal.name}”` });
       return { balanceCents: (await getUser(parentId)).balance_cents, reached };
     });
   }
@@ -202,9 +203,36 @@ export function createPlanning(core) {
         await notify(offer.kid_id, { icon: '🙅', title: `${actorName(parent)} said not this time to “${offer.title}”`, body: note, link: '#/chores' });
       }
       await tellOtherParents(parentId, { icon: offer.emoji, title: `${actorName(parent)} ${accept ? 'accepted' : 'declined'} ${offer.kid_name}’s offer to “${offer.title}”`, link: '#/requests' });
+      await core.logFamily(parentId, { icon: offer.emoji, kidId: offer.kid_id, text: `${accept ? 'Accepted' : 'Declined'} ${offer.kid_name}’s offer to “${offer.title}”${accept ? ` for ${money(price)}` : ''}` });
       return { choreId };
     });
   }
 
-  return { checkGoalDate, setGoalDate, chipIn, upcomingForParent, upcomingForKid, createOffer, cancelOffer, offersForKid, offersForParent, pendingOfferCount, decideOffer };
+  // ───────────── asking for help with a goal ─────────────
+
+  /** "Can you help with this?": tells the parents once a day per goal. It asks for nothing in particular and moves no money. */
+  async function askForHelp(kidId, goalId) {
+    return atomic(async () => {
+      const kid = await getUser(kidId);
+      const goal = await q('SELECT * FROM goals WHERE id = ? AND kid_id = ?').get(goalId, kidId);
+      if (!goal) throw notFound('That goal');
+      if (goal.status !== 'active') throw new HttpError(400, 'goal_closed', 'That goal is already finished.');
+      const need = goal.target_cents - goal.saved_cents;
+      if (need <= 0) throw new HttpError(400, 'over_target', 'That goal is already fully funded!');
+      const since = new Date(clock().getTime() - 24 * 60 * 60 * 1000).toISOString();
+      if (goal.help_asked_at && goal.help_asked_at > since) throw new HttpError(429, 'already_asked', 'You already asked today. Give them a little time!');
+      await q('UPDATE goals SET help_asked_at = ? WHERE id = ?').run(nowIso(), goalId);
+      await notify(kid.parent_id, {
+        icon: goal.emoji,
+        mail: true,
+        family: true,
+        title: `${kid.name} would love help with “${goal.name}”`,
+        body: `${money(goal.saved_cents)} saved so far, ${money(need)} to go. You can chip in from their page.`,
+        link: `#/kids/${kidId}`,
+      });
+      return { askedAt: (await q('SELECT help_asked_at FROM goals WHERE id = ?').get(goalId)).help_asked_at };
+    });
+  }
+
+  return { askForHelp, checkGoalDate, setGoalDate, chipIn, upcomingForParent, upcomingForKid, createOffer, cancelOffer, offersForKid, offersForParent, pendingOfferCount, decideOffer };
 }

@@ -76,6 +76,7 @@ export function createFamily(core) {
         for (let i = 0; i < texts.length; i++) {
           await q('INSERT INTO house_rules (parent_id, position, text, created_at) VALUES (?, ?, ?, ?)').run(parentId, i, texts[i], nowIso());
         }
+        await core.logFamily(parentId, { icon: '📜', text: texts.length ? `Updated the house rules (${texts.length} rule${texts.length === 1 ? '' : 's'})` : 'Cleared the house rules' });
         if (texts.length) {
           const kids = await q("SELECT id FROM users WHERE parent_id = ? AND role = 'kid'").all(parentId);
           for (const k of kids) await notify(k.id, { icon: '📜', title: 'House rules updated', body: 'Take a look at the family rules.', link: '#/' });

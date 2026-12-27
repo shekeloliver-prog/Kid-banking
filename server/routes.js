@@ -474,6 +474,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     await destroyUserSessions(db, kidId);
     // A parent resetting the PIN is the recovery path if someone locked the kid out.
     await limiters.loginAccount.reset(`kid:${kid.username}`);
+    await bank.logFamily(ctx.familyId, { icon: '🔑', kidId, text: `Reset ${kid.name}’s PIN` });
     return { ok: true };
   });
 
@@ -486,7 +487,7 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
 
   put('/api/kids/:id/controls', 'parent', (ctx) => {
     const input = {};
-    for (const key of ['frozen', 'weeklyLimitCents', 'maxRequestCents', 'allowance']) if (key in ctx.body) input[key] = ctx.body[key];
+    for (const key of ['frozen', 'weeklyLimitCents', 'maxRequestCents', 'allowance', 'approvalOverCents', 'autosavePct']) if (key in ctx.body) input[key] = ctx.body[key];
     return bank.updateControls(ctx.familyId, id(ctx.params.id), input);
   });
 
@@ -645,16 +646,39 @@ export function registerRoutes(router, { db, bank, limiters, clock, cronSecret, 
     return { ok: true };
   });
 
-  const GOAL_EMOJI = ['🎯', '🚲', '🎮', '🧸', '📱', '🎧', '👟', '🎸', '⚽', '🎨', '🚀', '📚', '🎁', '🏕️', '🛹', '🐶'];
+  const GOAL_EMOJI = ['🎯', '🚲', '🎮', '🧸', '📱', '🎧', '👟', '🎸', '⚽', '🎨', '🚀', '📚', '🎁', '🏕️', '🛹', '🐶', '💝', '🐾', '🌍'];
   post('/api/kid/goals', 'kid', async (ctx) => ({
     id: await bank.createGoal(ctx.user.id, {
       name: text(ctx.body.name, { field: 'Goal name', max: 40 }),
       emoji: oneOf(ctx.body.emoji ?? GOAL_EMOJI[0], GOAL_EMOJI, { field: 'Emoji' }),
       targetCents: cents(ctx.body.targetCents, { field: 'Goal amount', min: 100 }),
       targetDate: ctx.body.targetDate ? ymdDate(ctx.body.targetDate, { field: 'Target date' }) : null,
+      kind: oneOf(ctx.body.kind ?? 'save', ['save', 'give'], { field: 'Goal type' }),
     }),
   }));
+  post('/api/kid/goals/:id/ask-help', 'kid', (ctx) => bank.askForHelp(ctx.user.id, id(ctx.params.id)));
   patch('/api/kid/goals/:id', 'kid', async (ctx) => bank.setGoalDate(ctx.user.id, id(ctx.params.id), ctx.body.targetDate ? ymdDate(ctx.body.targetDate, { field: 'Target date' }) : null));
+
+  // ───────────── ask-first purchases, the family log, a kid's own insights ─────────────
+  post('/api/kid/spend-requests', 'kid', async (ctx) => ({
+    id: await bank.createApproval(ctx.user.id, {
+      amountCents: positive(ctx.body.amountCents),
+      category: oneOf(ctx.body.category, CATEGORIES, { field: 'Category' }),
+      note: note(ctx.body.note) || null,
+    }),
+  }));
+  del('/api/kid/spend-requests/:id', 'kid', async (ctx) => {
+    await bank.cancelApproval(ctx.user.id, id(ctx.params.id));
+    return { ok: true };
+  });
+  get('/api/spend-approvals', 'parent', (ctx) => bank.approvalsForParent(ctx.familyId));
+  post('/api/spend-approvals/:id/approve', 'parent', (ctx) => bank.decideApproval(ctx.familyId, id(ctx.params.id), true, { note: note(ctx.body.note) || null }));
+  post('/api/spend-approvals/:id/decline', 'parent', (ctx) => bank.decideApproval(ctx.familyId, id(ctx.params.id), false, { note: note(ctx.body.note) || null }));
+  get('/api/log', 'parent', (ctx) => bank.familyLog(ctx.familyId, { before: ctx.query.get('before') ? id(ctx.query.get('before')) : null }));
+  get('/api/kid/insights', 'kid', (ctx) => {
+    const days = Number(ctx.query.get('days') ?? 30);
+    return bank.kidInsights(ctx.user.id, INSIGHT_RANGES.includes(days) ? days : 30);
+  });
 
   // ───────────── looking ahead: calendar, chip-in, job offers ─────────────
   const upcomingDays = (ctx) => {

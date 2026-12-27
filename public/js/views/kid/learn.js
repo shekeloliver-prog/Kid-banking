@@ -7,6 +7,7 @@ import { meter, pill, toast, confetti, emptyState } from '../../ui.js';
 const TRACKS = [
   ['basics', 'The basics', 'Start here: eight short lessons.'],
   ['next', 'Level 2', 'Next steps once you’ve got the basics.'],
+  ['pro', 'Level 3', 'Bigger ideas: budgets, banks, taxes and more.'],
 ];
 const streakText = (n) => (n > 0 ? `${n}-day streak` : 'No streak yet');
 

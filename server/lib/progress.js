@@ -37,10 +37,11 @@ export const QUESTS = [
   { key: 'learn_days_3', emoji: '🔥', title: 'Learning streak', text: 'Pass a lesson on 3 different days', target: 3, stat: 'learnDays' },
   { key: 'perfect_quiz', emoji: '🌟', title: 'Perfect score', text: 'Get every question right in a quiz', target: 1, stat: 'perfects' },
   { key: 'chores_2', emoji: '🧹', title: 'Helping hands', text: 'Get 2 chores approved', target: 2, stat: 'choresApproved', needsChores: true },
-  { key: 'save_goal', emoji: '🐷', title: 'Save up', text: 'Put money toward a goal', target: 1, stat: 'goalSaves' },
+  { key: 'save_goal', emoji: '🐷', title: 'Save up', text: 'Put at least $1 toward a goal', target: 1, stat: 'goalSaves' },
   { key: 'new_goal', emoji: '🎯', title: 'Dream big', text: 'Start a new savings goal', target: 1, stat: 'goalsStarted' },
 ];
 const QUESTS_PER_WEEK = 3;
+export const QUEST_MIN_SAVE_CENTS = 100;
 const BY_KEY = new Map(QUESTS.map((q) => [q.key, q]));
 
 /** The Monday of the week a YYYY-MM-DD date falls in. */
@@ -102,7 +103,7 @@ export function createProgress(core) {
     const [attempts, claims, saves, goals] = await Promise.all([
       q('SELECT lesson_key, correct, total, passed, day FROM lesson_attempts WHERE kid_id = ? AND day >= ? AND day <= ?').all(kidId, weekStart, end),
       q("SELECT decided_at FROM chore_claims WHERE kid_id = ? AND status = 'approved' AND decided_at >= ?").all(kidId, since),
-      q("SELECT created_at FROM transactions WHERE user_id = ? AND kind = 'goal_save' AND created_at >= ?").all(kidId, since),
+      q("SELECT created_at, amount_cents FROM transactions WHERE user_id = ? AND kind IN ('goal_save', 'goal_release') AND created_at >= ?").all(kidId, since),
       q("SELECT created_at FROM goals WHERE kid_id = ? AND status != 'cancelled' AND created_at >= ?").all(kidId, since),
     ]);
     const passed = attempts.filter((a) => a.passed);
@@ -111,7 +112,8 @@ export function createProgress(core) {
       learnDays: new Set(passed.map((a) => a.day)).size,
       perfects: new Set(attempts.filter((a) => a.correct === a.total).map((a) => a.lesson_key)).size,
       choresApproved: claims.filter((c) => inWeek(c.decided_at)).length,
-      goalSaves: saves.filter((s) => inWeek(s.created_at)).length,
+      // Net money put into goals this week (saves minus anything taken back out). A cent saved and withdrawn doesn't count.
+      goalSaves: -saves.filter((s) => inWeek(s.created_at)).reduce((sum, s) => sum + s.amount_cents, 0) >= QUEST_MIN_SAVE_CENTS ? 1 : 0,
       goalsStarted: goals.filter((g) => inWeek(g.created_at)).length,
     };
   }

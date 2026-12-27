@@ -184,12 +184,13 @@ const PARENT_NAV = [
   { href: '#/calendar', label: 'Coming up', icon: 'clock', match: (p) => p === '/calendar' },
   { href: '#/recap', label: 'Recap', icon: 'calendar', match: (p) => p === '/recap' },
   { href: '#/insights', label: 'Insights', icon: 'trend', match: (p) => p === '/insights' },
+  { href: '#/log', label: 'Family log', icon: 'list', match: (p) => p === '/log' },
   { href: '#/safety', label: 'Safety', icon: 'shield', match: (p) => p === '/safety' },
   { href: '#/funding', label: 'Funding', icon: 'wallet', match: (p) => p === '/funding' },
   { href: '#/settings', label: 'Settings', icon: 'sliders', match: (p) => p === '/settings' },
 ];
 // Phones only have room for five tabs; everything else lives behind "More".
-const MORE_TAB = { href: '#/more', label: 'More', icon: 'more', match: (p) => ['/more', '/activity', '/calendar', '/recap', '/insights', '/safety', '/funding', '/settings'].includes(p) };
+const MORE_TAB = { href: '#/more', label: 'More', icon: 'more', match: (p) => ['/more', '/activity', '/calendar', '/recap', '/insights', '/log', '/safety', '/funding', '/settings'].includes(p) };
 
 export function buildParentShell(user, onLogout) {
   const host = h('main', { class: 'main', id: 'view', tabindex: '-1' });

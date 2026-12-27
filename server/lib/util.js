@@ -19,7 +19,7 @@ export const ALL_AVATARS = [...AVATARS, ...PREMIUM_AVATARS.map(([a]) => a)];
 /** The level needed to use an avatar (1 for the everyday ones). */
 export const avatarLevel = (a) => PREMIUM_AVATARS.find(([x]) => x === a)?.[1] ?? 1;
 export const COLORS = ['violet', 'blue', 'teal', 'green', 'amber', 'orange', 'pink', 'red'];
-export const CATEGORIES = ['food', 'games', 'toys', 'books', 'fun', 'gifts', 'other'];
+export const CATEGORIES = ['food', 'games', 'toys', 'books', 'fun', 'gifts', 'giving', 'other'];
 export const FREQUENCIES = ['weekly', 'biweekly', 'monthly'];
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
