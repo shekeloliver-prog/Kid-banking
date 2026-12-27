@@ -162,14 +162,14 @@ export function createMail(core, { mailer = null, appUrl = null } = {}) {
     let sent = 0;
     let failed = 0;
     for (const m of rows) {
-      const claimed = await q('UPDATE email_outbox SET attempts = attempts + 1 WHERE id = ? AND sent_at IS NULL AND attempts = ?').run(m.id, m.attempts);
+      const claimed = await atomic(() => q('UPDATE email_outbox SET attempts = attempts + 1 WHERE id = ? AND sent_at IS NULL AND attempts = ?').run(m.id, m.attempts));
       if (!claimed.changes) continue; // another process has it
       try {
         await mailer.send({ to: m.to_email, subject: m.subject, text: m.body, key: `nestly-outbox-${m.id}` });
-        await q("UPDATE email_outbox SET sent_at = ?, body = '', last_error = NULL WHERE id = ?").run(nowIso(), m.id);
+        await atomic(() => q("UPDATE email_outbox SET sent_at = ?, body = '', last_error = NULL WHERE id = ?").run(nowIso(), m.id));
         sent++;
       } catch (err) {
-        await q('UPDATE email_outbox SET last_error = ? WHERE id = ?').run(oneLine(err?.message, 200), m.id);
+        await atomic(() => q('UPDATE email_outbox SET last_error = ? WHERE id = ?').run(oneLine(err?.message, 200), m.id));
         failed++;
         break;
       }
@@ -266,8 +266,10 @@ export function createMail(core, { mailer = null, appUrl = null } = {}) {
     if (Date.now() - lastCleanup < 60 * 60 * 1000) return;
     lastCleanup = Date.now();
     const day = (n) => new Date(clock().getTime() - n * 24 * 60 * 60 * 1000).toISOString();
-    await q('DELETE FROM password_resets WHERE expires_at < ?').run(nowIso());
-    await q('DELETE FROM email_outbox WHERE (sent_at IS NOT NULL AND sent_at < ?) OR (sent_at IS NULL AND created_at < ?)').run(day(7), day(2));
+    await atomic(async () => {
+      await q('DELETE FROM password_resets WHERE expires_at < ?').run(nowIso());
+      await q('DELETE FROM email_outbox WHERE (sent_at IS NOT NULL AND sent_at < ?) OR (sent_at IS NULL AND created_at < ?)').run(day(7), day(2));
+    });
   }
 
   return { available, takeDirty, padResponse, prefsOf, setPrefs, alert, flush, sendNow, startReset, spendReset, passwordChangedNotice, sendDigests, cleanup, queue, appUrl, name: mailer?.name ?? null };

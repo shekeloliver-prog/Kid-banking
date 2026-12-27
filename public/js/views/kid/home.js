@@ -30,6 +30,7 @@ export const kidHome = defineView({
     const remaining = kid.weeklyLimitCents != null ? Math.max(0, kid.weeklyLimitCents - kid.spent7dCents) : null;
     const allowance = describeAllowance(kid.allowance);
     const pending = d.requests.filter((r) => r.status === 'pending');
+    const pendingBuys = d.approvals.filter((a) => a.status === 'pending');
     const choresToDo = d.chores.chores.filter((c) => c.state !== 'cooldown');
 
     const save = () => {
@@ -63,8 +64,8 @@ export const kidHome = defineView({
       choresToDo.length
         ? h('section', null, h('div', { class: 'section-head' }, h('h2', null, 'Chores to do'), h('a', { class: 'link', href: '#/chores' }, 'See all', icon('right', 16))), h('div', { class: 'stack-sm' }, choresToDo.slice(0, 3).map((c) => choreCard(c, { parentName: d.parentName, onChange: soft }))))
         : null,
-      pending.length
-        ? h('section', { class: 'card' }, h('div', { class: 'row-title', style: { marginBottom: '8px' } }, '⏳ Waiting on your parent'), pending.map((r) => h('div', { class: 'spread small', style: { padding: '6px 0' } }, h('span', null, `“${r.reason}”`), h('b', null, money(r.amountCents)))))
+      pending.length || pendingBuys.length
+        ? h('section', { class: 'card' }, h('div', { class: 'row-title', style: { marginBottom: '8px' } }, '⏳ Waiting on your parent'), pending.map((r) => h('div', { class: 'spread small', style: { padding: '6px 0' } }, h('span', null, `“${r.reason}”`), h('b', null, money(r.amountCents)))), pendingBuys.map((a) => h('div', { class: 'spread small', style: { padding: '6px 0' } }, h('span', null, `🛒 ${a.note ? `“${a.note}”` : 'A purchase'}`), h('b', null, money(a.amountCents)))))
         : null,
       d.upcoming ? upcomingPreview(d.upcoming, { showKid: false, href: '#/calendar' }) : null,
       questsSection(d.progress),

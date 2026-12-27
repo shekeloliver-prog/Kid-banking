@@ -22,6 +22,8 @@ export function createData(core) {
     for (const [table, column] of [
       ['chore_claims', 'kid_id'],
       ['chore_offers', 'kid_id'],
+      ['spend_approvals', 'kid_id'],
+      ['family_log', 'kid_id'],
       ['chores', 'kid_id'],
       ['badges', 'kid_id'],
       ['lesson_attempts', 'kid_id'],
@@ -69,6 +71,7 @@ export function createData(core) {
       for (const co of await q("SELECT id FROM users WHERE family_owner_id = ? AND role = 'parent'").all(parentId)) await core.coparents.purgeCoParent(co.id, parentId);
       for (const [table, column] of [
         ['family_invites', 'owner_id'],
+        ['family_log', 'family_id'],
         ['password_resets', 'user_id'],
         ['email_outbox', 'user_id'],
         ['payments', 'parent_id'], // before payment_methods: payments point at cards
@@ -109,7 +112,7 @@ export function createData(core) {
 
     const kids = [];
     for (const k of kidRows) {
-      const [controls, goals, requests, chores, claims, badges, lessons, cheers, quests, offers] = await Promise.all([
+      const [controls, goals, requests, chores, claims, badges, lessons, cheers, quests, offers, askFirst] = await Promise.all([
         q('SELECT * FROM kid_controls WHERE kid_id = ?').get(k.id),
         q('SELECT * FROM goals WHERE kid_id = ? ORDER BY id').all(k.id),
         q('SELECT * FROM money_requests WHERE kid_id = ? ORDER BY id').all(k.id),
@@ -120,6 +123,7 @@ export function createData(core) {
         q('SELECT * FROM kudos WHERE kid_id = ? ORDER BY id').all(k.id),
         q('SELECT quest_key FROM quest_done WHERE kid_id = ?').all(k.id),
         q('SELECT * FROM chore_offers WHERE kid_id = ? ORDER BY id').all(k.id),
+        q('SELECT * FROM spend_approvals WHERE kid_id = ? ORDER BY id').all(k.id),
       ]);
       const snap = await core.progress.snapshot(k.id);
       kids.push({
@@ -136,8 +140,10 @@ export function createData(core) {
           allowanceCents: controls.allowance_cents,
           allowanceFrequency: controls.allowance_freq,
           allowanceActive: !!controls.allowance_active,
+          askFirstOverCents: controls.approval_over_cents ?? null,
+          saveFirstPercent: controls.autosave_pct ?? 0,
         },
-        goals: goals.map((g) => ({ name: g.name, emoji: g.emoji, targetCents: g.target_cents, targetDate: g.target_date, savedCents: g.saved_cents, status: g.status, createdAt: g.created_at, closedAt: g.closed_at })),
+        goals: goals.map((g) => ({ name: g.name, emoji: g.emoji, kind: g.kind ?? 'save', targetCents: g.target_cents, targetDate: g.target_date, savedCents: g.saved_cents, status: g.status, createdAt: g.created_at, closedAt: g.closed_at })),
         moneyRequests: requests.map((r) => ({ amountCents: r.amount_cents, reason: r.reason, status: r.status, responseNote: r.response_note, createdAt: r.created_at, decidedAt: r.decided_at })),
         chores: chores.map((c) => ({
           title: c.title,
@@ -150,6 +156,7 @@ export function createData(core) {
           claims: claims.filter((x) => x.chore_id === c.id).map((x) => ({ status: x.status, rewardCents: x.reward_cents, createdAt: x.created_at, decidedAt: x.decided_at })),
         })),
         choreOffers: offers.map((o) => ({ title: o.title, emoji: o.emoji, rewardCents: o.reward_cents, note: o.note, status: o.status, createdAt: o.created_at, decidedAt: o.decided_at })),
+        askFirstPurchases: askFirst.map((a) => ({ amountCents: a.amount_cents, category: a.category, note: a.note, status: a.status, responseNote: a.response_note, createdAt: a.created_at, decidedAt: a.decided_at })),
         badges: badges.map((b) => ({ key: b.key, earnedAt: b.earned_at })),
         lessonAttempts: lessons.map((a) => ({ lesson: a.lesson_key, correct: a.correct, total: a.total, passed: !!a.passed, day: a.day })),
         cheers: cheers.map((c) => ({ emoji: c.emoji, message: c.message, sentAt: c.created_at, thankedAt: c.thanked_at })),

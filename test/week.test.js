@@ -207,11 +207,12 @@ test('no reminder for a chore that has been done or is waiting for approval; a n
 
 // ───────────────────────── lessons, second level ─────────────────────────
 
-test('there are sixteen lessons in two levels, each well-formed, with answers spread over A, B and C', async () => {
-  assert.equal(LESSONS.length, 16);
-  assert.equal(new Set(LESSONS.map((l) => l.key)).size, 16);
+test('there are twenty-four lessons in three levels, each well-formed, with answers spread over A, B and C', async () => {
+  assert.equal(LESSONS.length, 24);
+  assert.equal(new Set(LESSONS.map((l) => l.key)).size, 24);
   assert.equal(LESSONS.filter((l) => l.track === 'basics').length, 8);
   assert.equal(LESSONS.filter((l) => l.track === 'next').length, 8);
+  assert.equal(LESSONS.filter((l) => l.track === 'pro').length, 8);
   for (const l of LESSONS) {
     assert.ok(l.title && l.emoji && l.blurb && l.learn.length >= 2, l.key);
     assert.equal(l.questions.length, 3, l.key);
@@ -222,22 +223,22 @@ test('there are sixteen lessons in two levels, each well-formed, with answers sp
     }
   }
   const spread = [0, 1, 2].map((i) => LESSONS.flatMap((l) => l.questions).filter((x) => x.answer === i).length);
-  assert.ok(spread.every((n) => n >= 12), `answers are spread out: ${spread}`);
+  assert.ok(spread.every((n) => n >= 18), `answers are spread out: ${spread}`);
 });
 
 test('the new lessons list their level, score on the server, and count toward the Money Whiz badge', async () => {
   const { kid } = await family();
   const list = (await kid.c.get('/api/kid/learn')).body;
-  assert.equal(list.total, 16);
-  assert.deepEqual([list.lessons.filter((l) => l.track === 'basics').length, list.lessons.filter((l) => l.track === 'next').length], [8, 8]);
+  assert.equal(list.total, 24);
+  assert.deepEqual(['basics', 'next', 'pro'].map((t) => list.lessons.filter((l) => l.track === t).length), [8, 8, 8]);
   const wrong = right('scams').map((a) => (a + 1) % 3);
   assert.equal((await kid.c.post('/api/kid/learn/scams', { answers: wrong })).body.passed, false);
   assert.equal((await pass(kid, 'scams')).body.passed, true);
   const detail = (await kid.c.get('/api/kid/learn/percent')).body;
   assert.ok(!JSON.stringify(detail).includes('answer'));
 
-  for (const l of LESSONS.filter((x) => !['scams', 'skills'].includes(x.key))) await pass(kid, l.key); // with "scams" above: fifteen of sixteen
-  assert.ok(!(await kid.c.get('/api/kid/overview')).body.badges.find((b) => b.key === 'whiz').earned, 'fifteen of sixteen is not enough');
-  await pass(kid, 'skills');
+  for (const l of LESSONS.filter((x) => !['scams', 'taxes'].includes(x.key))) await pass(kid, l.key); // with "scams" above: all but the last
+  assert.ok(!(await kid.c.get('/api/kid/overview')).body.badges.find((b) => b.key === 'whiz').earned, 'all but one is not enough');
+  await pass(kid, 'taxes');
   assert.ok((await kid.c.get('/api/kid/overview')).body.badges.find((b) => b.key === 'whiz').earned);
 });

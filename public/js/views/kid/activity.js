@@ -17,7 +17,7 @@ export const kidActivityView = defineView({
     return h(
       'div',
       { class: 'stack-lg' },
-      h('header', { class: 'page-head', style: { marginBottom: '0' } }, h('div', null, h('h1', null, 'My activity'), h('p', null, 'Everything that’s happened with your money.'))),
+      h('header', { class: 'page-head', style: { marginBottom: '0' } }, h('div', null, h('h1', null, 'My activity'), h('p', null, 'Everything that’s happened with your money.')), h('a', { class: 'btn', href: '#/money' }, 'Where it went')),
       list.el,
     );
   },

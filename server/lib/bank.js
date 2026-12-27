@@ -26,6 +26,8 @@ import { createRecap } from './recap.js';
 import { createCoParents } from './coparents.js';
 import { createMail } from './email.js';
 import { createPlanning, goalPlan } from './planning.js';
+import { createApprovals } from './approvals.js';
+import { createFamilyLog } from './famlog.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 export const KID_ONLY_KINDS = ['spend', 'goal_save', 'goal_release', 'goal_purchase'];
@@ -35,7 +37,8 @@ const MAX_ACTIVE_GOALS = 10;
 const MAX_PENDING_REQUESTS = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const CATEGORY_EMOJI = { food: '🍕', games: '🎮', toys: '🧸', books: '📚', fun: '🎬', gifts: '🎁', other: '✨' };
+const CATEGORY_EMOJI = { food: '🍕', games: '🎮', toys: '🧸', books: '📚', fun: '🎬', gifts: '🎁', giving: '💝', other: '✨' };
+export const AUTOSAVE_STEPS = [0, 10, 20, 30, 40, 50];
 
 const notFound = (what = 'That') => new HttpError(404, 'not_found', `${what} wasn't found.`);
 
@@ -126,6 +129,8 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       frozen: !!row.frozen,
       weeklyLimitCents: row.weekly_limit_cents,
       maxRequestCents: row.max_request_cents,
+      approvalOverCents: row.approval_over_cents ?? null,
+      autosavePct: row.autosave_pct ?? 0,
       allowance: {
         cents: row.allowance_cents,
         freq: row.allowance_freq,
@@ -170,6 +175,27 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
             ? null
             : cents(input.maxRequestCents, { field: 'Request cap', min: 100, max: MAX_CENTS });
       }
+      if ('approvalOverCents' in input) {
+        next.approval_over_cents = input.approvalOverCents === null ? null : cents(input.approvalOverCents, { field: 'Ask-first amount', min: 100, max: MAX_CENTS });
+        if (next.approval_over_cents !== (cur.approval_over_cents ?? null)) {
+          notes.push(
+            next.approval_over_cents == null
+              ? { icon: '🛒', title: 'Bigger purchases no longer need a yes', body: 'You can spend your money without asking first.' }
+              : { icon: '🛒', title: 'Bigger purchases need a yes', body: `Purchases of ${money(next.approval_over_cents)} or more need your parent’s OK first.` },
+          );
+        }
+      }
+      if ('autosavePct' in input) {
+        if (!AUTOSAVE_STEPS.includes(input.autosavePct)) throw new HttpError(400, 'invalid', 'Pick 0, 10, 20, 30, 40 or 50 percent.');
+        next.autosave_pct = input.autosavePct;
+        if (next.autosave_pct !== (cur.autosave_pct ?? 0)) {
+          notes.push(
+            next.autosave_pct === 0
+              ? { icon: '🐷', title: 'Save first is off', body: 'Your whole allowance now goes to your spending money.' }
+              : { icon: '🐷', title: 'Save first is on', body: `${next.autosave_pct}% of each allowance goes straight into your first goal.` },
+          );
+        }
+      }
       if ('allowance' in input) {
         const a = input.allowance ?? {};
         const freq = oneOf(a.freq, FREQUENCIES, { field: 'Frequency' });
@@ -201,7 +227,8 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
 
       await q(
         `UPDATE kid_controls SET frozen = ?, weekly_limit_cents = ?, max_request_cents = ?, allowance_cents = ?,
-           allowance_freq = ?, allowance_day = ?, allowance_active = ?, allowance_next = ?, allowance_fail_notified = ?
+           allowance_freq = ?, allowance_day = ?, allowance_active = ?, allowance_next = ?, allowance_fail_notified = ?,
+           approval_over_cents = ?, autosave_pct = ?
          WHERE kid_id = ?`,
       ).run(
         next.frozen,
@@ -213,9 +240,22 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
         next.allowance_active,
         next.allowance_next,
         next.allowance_fail_notified,
+        next.approval_over_cents ?? null,
+        next.autosave_pct ?? 0,
         kidId,
       );
       for (const n of notes) await notify(kidId, { ...n, link: '#/' });
+      // What changed, in words, for the family log.
+      const changes = [];
+      if (next.frozen !== cur.frozen) changes.push(next.frozen ? 'paused spending' : 'turned spending back on');
+      if (next.weekly_limit_cents !== cur.weekly_limit_cents) changes.push(next.weekly_limit_cents == null ? 'removed the weekly limit' : `set the weekly limit to ${money(next.weekly_limit_cents)}`);
+      if (next.max_request_cents !== cur.max_request_cents) changes.push(next.max_request_cents == null ? 'removed the request cap' : `set the request cap to ${money(next.max_request_cents)}`);
+      if (next.allowance_active !== cur.allowance_active || (next.allowance_active && (next.allowance_cents !== cur.allowance_cents || next.allowance_freq !== cur.allowance_freq || next.allowance_day !== cur.allowance_day))) {
+        changes.push(next.allowance_active ? `set the allowance to ${money(next.allowance_cents)} ${next.allowance_freq}` : 'turned the allowance off');
+      }
+      if ((next.approval_over_cents ?? null) !== (cur.approval_over_cents ?? null)) changes.push(next.approval_over_cents == null ? 'turned off ask-first purchases' : `made purchases of ${money(next.approval_over_cents)}+ ask first`);
+      if ((next.autosave_pct ?? 0) !== (cur.autosave_pct ?? 0)) changes.push(next.autosave_pct ? `set save-first to ${next.autosave_pct}%` : 'turned off save-first');
+      if (changes.length) await core.logFamily(parentId, { icon: '⚙️', kidId, text: `Changed ${kid.name}’s settings: ${changes.join('; ')}` });
       if (notes.length || 'weeklyLimitCents' in input || 'maxRequestCents' in input) {
         await tellOtherParents(parentId, { icon: '⚙️', title: `${actorName(await getUser(parentId))} changed ${kid.name}’s settings`, link: `#/kid/${kidId}` });
       }
@@ -301,13 +341,15 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       await q('INSERT INTO kid_controls (kid_id) VALUES (?)').run(kidId);
       await notify(kidId, { icon: '👋', title: `Welcome to Nestly, ${name}!`, body: `${actorName(parent)} set up your account.`, link: '#/' });
       await tellOtherParents(parent.id, { icon: '🧒', title: `${actorName(parent)} added ${name} to the family`, link: `#/kid/${kidId}` });
+      await core.logFamily(parent.id, { icon: '🧒', kidId, text: `Added ${name} to the family` });
       return kidId;
     });
   }
 
   async function updateKid(parentId, kidId, { name, avatar, color }) {
-    await ownKid(parentId, kidId);
+    const before = await ownKid(parentId, kidId);
     await q('UPDATE users SET name = ?, avatar = ?, color = ? WHERE id = ?').run(name, avatar, color, kidId);
+    await core.logFamily(parentId, { icon: '✏️', kidId, text: before.name === name ? `Changed ${name}’s look` : `Renamed ${before.name} to ${name}` });
   }
 
   /** Closes a kid's account; anything they still hold goes back to the parent. */
@@ -320,6 +362,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
         await post(parentId, { kind: 'closed_in', amount: returned, counterparty: kid, note: `Closed ${kid.name}'s account` });
       }
       await core.data.purgeKids([kid]); // explicit deletes, children first (see data.js)
+      await core.logFamily(parentId, { icon: '👋', text: `Removed ${kid.name}’s account${returned > 0 ? ` (${money(returned)} came back to you)` : ''}` });
       return { returnedCents: returned };
     });
   }
@@ -396,6 +439,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
         body: req.reason,
         link: '#/requests',
       });
+      await core.logFamily(parentId, { icon: approve ? '✅' : '🙅', kidId: req.kid_id, text: `${approve ? 'Approved' : 'Declined'} ${req.kid_name}’s request for ${money(req.amount_cents)} (${req.reason})` });
       return { balanceCents: (await getUser(parentId)).balance_cents };
     });
   }
@@ -447,7 +491,26 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
           let next = advance(c.allowance_next, c.allowance_freq, c.allowance_day);
           while (next <= today) next = advance(next, c.allowance_freq, c.allowance_day);
           await q('UPDATE kid_controls SET allowance_next = ?, allowance_fail_notified = NULL WHERE kid_id = ?').run(next, r.kid_id);
-          await notify(r.kid_id, { icon: '🎉', title: `Allowance day! ${money(c.allowance_cents)} arrived`, body: `From ${parent.name}`, link: '#/' });
+          // "Save first": a share the parent chose goes straight into the kid's first unfinished goal. It's part of the allowance
+          // (nothing is added), and if there's no goal to put it in, the kid simply keeps all of it.
+          let toGoal = null;
+          if (c.autosave_pct > 0) {
+            // Whatever happens here, the allowance itself has been paid and must stay paid.
+            try {
+              const g = await q("SELECT * FROM goals WHERE kid_id = ? AND status = 'active' AND kind = 'save' AND saved_cents < target_cents ORDER BY id LIMIT 1").get(r.kid_id);
+              if (g) {
+                const amt = Math.min(Math.floor((c.allowance_cents * c.autosave_pct) / 100), g.target_cents - g.saved_cents);
+                if (amt > 0) {
+                  await saveToGoal(r.kid_id, g.id, amt);
+                  toGoal = { name: g.name, cents: amt };
+                }
+              }
+            } catch (err) {
+              if (!(err instanceof HttpError)) throw err; // a rule said no (nothing was written); anything else is a real problem
+              toGoal = null;
+            }
+          }
+          await notify(r.kid_id, { icon: '🎉', title: `Allowance day! ${money(c.allowance_cents)} arrived`, body: toGoal ? `From ${parent.name}. ${money(toGoal.cents)} went straight into “${toGoal.name}”.` : `From ${parent.name}`, link: '#/' });
           paid.push({ kidId: r.kid_id, cents: c.allowance_cents });
         });
       } catch (err) {
@@ -459,13 +522,17 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
 
   // ───────────────────────── kid actions ─────────────────────────
 
-  async function spend(kidId, amount, category, note) {
+  async function spend(kidId, amount, category, note, { approved = false } = {}) {
     oneOf(category, CATEGORIES, { field: 'Category' });
     return atomic(async () => {
       const kid = await getUser(kidId);
       const controls = await controlsRow(kidId);
       if (controls.frozen) {
         throw new HttpError(403, 'frozen', 'Spending is paused by your parent right now.');
+      }
+      if (!approved && controls.approval_over_cents != null && amount >= controls.approval_over_cents) {
+        const askName = (await getUser(kid.parent_id)).name;
+        throw new HttpError(409, 'needs_approval', `Purchases of ${money(controls.approval_over_cents)} or more need ${askName}’s OK first.`, { thresholdCents: controls.approval_over_cents });
       }
       if (kid.balance_cents < amount) {
         throw new HttpError(400, 'insufficient_funds', `You only have ${money(kid.balance_cents)} to spend.`);
@@ -485,13 +552,16 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
         }
       }
       await post(kidId, { kind: 'spend', amount: -amount, category, note });
-      await notify(kid.parent_id, {
-        icon: CATEGORY_EMOJI[category],
-        family: true,
-        title: `${kid.name} spent ${money(amount)}`,
-        body: note || category[0].toUpperCase() + category.slice(1),
-        link: `#/kids/${kidId}`,
-      });
+      // An approved purchase is announced by the approval itself.
+      if (!approved) {
+        await notify(kid.parent_id, {
+          icon: CATEGORY_EMOJI[category],
+          family: true,
+          title: `${kid.name} spent ${money(amount)}`,
+          body: note || category[0].toUpperCase() + category.slice(1),
+          link: `#/kids/${kidId}`,
+        });
+      }
       return { balanceCents: (await getUser(kidId)).balance_cents };
     });
   }
@@ -502,17 +572,19 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
     return g;
   }
 
-  async function createGoal(kidId, { name, emoji, targetCents, targetDate = null }) {
+  async function createGoal(kidId, { name, emoji, targetCents, targetDate = null, kind = 'save' }) {
+    oneOf(kind, ['save', 'give'], { field: 'Goal type' });
     return atomic(async () => {
       const date = await core.planning.checkGoalDate(await getUser(kidId), targetDate);
       const n = (await q("SELECT COUNT(*) AS n FROM goals WHERE kid_id = ? AND status = 'active'").get(kidId)).n;
       if (n >= MAX_ACTIVE_GOALS) throw new HttpError(400, 'limit', `You can chase up to ${MAX_ACTIVE_GOALS} goals at once.`);
-      const info = await q('INSERT INTO goals (kid_id, name, emoji, target_cents, target_date, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+      const info = await q('INSERT INTO goals (kid_id, name, emoji, target_cents, target_date, kind, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
         kidId,
         name,
         emoji,
         targetCents,
         date,
+        kind,
         nowIso(),
       );
       await core.awardBadges(kidId);
@@ -562,18 +634,20 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
         throw new HttpError(400, 'not_funded', `Save ${money(goal.target_cents - goal.saved_cents)} more first.`);
       }
       await q("UPDATE goals SET status = 'purchased', closed_at = ? WHERE id = ?").run(nowIso(), goalId);
+      const giving = goal.kind === 'give';
       await post(kidId, {
         kind: 'goal_purchase',
         amount: -goal.saved_cents,
         delta: 0,
         counterparty: { id: null, name: goal.name },
+        category: giving ? 'giving' : null,
         goalId,
       });
       await notify(kid.parent_id, {
         icon: goal.emoji,
         family: true,
-        title: `${kid.name} bought "${goal.name}"`,
-        body: `They saved up ${money(goal.saved_cents)} for it. 🎉`,
+        title: giving ? `${kid.name} gave to "${goal.name}"` : `${kid.name} bought "${goal.name}"`,
+        body: giving ? `They saved up ${money(goal.saved_cents)} to give. 💝` : `They saved up ${money(goal.saved_cents)} for it. 🎉`,
         link: `#/kids/${kidId}`,
       });
       await core.awardBadges(kidId);
@@ -604,6 +678,8 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
     closedAt: g.closed_at,
     targetDate: g.target_date ?? null,
     plan: today ? goalPlan(g, today) : null,
+    kind: g.kind ?? 'save',
+    helpAskedAt: g.help_asked_at ?? null,
   });
 
   const countOf = async (sql, ...args) => (await q(sql).get(...args)).n;
@@ -756,7 +832,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
   }
 
   async function parentOverview(parentId) {
-    const [parent, kidRows, depositRow, pendingRequests, recent, pendingChores, choreRow, ruleRow, offers] = await Promise.all([
+    const [parent, kidRows, depositRow, pendingRequests, recent, pendingChores, choreRow, ruleRow, offers, approvals] = await Promise.all([
       getUser(parentId),
       q("SELECT * FROM users WHERE parent_id = ? AND role = 'kid' ORDER BY id").all(parentId),
       q("SELECT 1 AS x FROM transactions WHERE user_id = ? AND kind = 'deposit' LIMIT 1").get(parentId),
@@ -766,6 +842,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       q("SELECT 1 AS x FROM chores WHERE parent_id = ? LIMIT 1").get(parentId),
       q('SELECT 1 AS x FROM house_rules WHERE parent_id = ? LIMIT 1').get(parentId),
       core.planning.offersForParent(parentId),
+      core.approvals.approvalsForParent(parentId),
     ]);
     const kids = await Promise.all(kidRows.map(kidSummary));
     return {
@@ -779,6 +856,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       pendingRequests,
       pendingChores,
       pendingOffers: offers.pending,
+      pendingApprovals: approvals.pending,
       recent: recent.items,
       onboarding: {
         funds: !!depositRow || parent.balance_cents > 0,
@@ -858,6 +936,7 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
       recap,
       cheers,
       offers: await core.planning.offersForKid(kidId, 6),
+      approvals: await core.approvals.approvalsForKid(kidId, 6),
       rules: rules.map((r) => r.text),
       today: dateInZone(clock(), parent.timezone),
     };
@@ -877,12 +956,13 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
   }
 
   async function pendingRequestCount(parentId) {
-    const [requests, chores, offers] = await Promise.all([
+    const [requests, chores, offers, approvals] = await Promise.all([
       countOf("SELECT COUNT(*) AS n FROM money_requests r JOIN users k ON k.id = r.kid_id WHERE k.parent_id = ? AND r.status = 'pending'", parentId),
       countOf("SELECT COUNT(*) AS n FROM chore_claims cc JOIN chores c ON c.id = cc.chore_id WHERE c.parent_id = ? AND cc.status = 'pending'", parentId),
       core.planning.pendingOfferCount(parentId),
+      core.approvals.pendingApprovalCount(parentId),
     ]);
-    return requests + chores + offers;
+    return requests + chores + offers + approvals;
   }
 
   function unreadCount(userId) {
@@ -904,13 +984,18 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
   core.coparents = createCoParents(core);
   core.mail = createMail(core, mail ?? {});
   core.saveToGoal = saveToGoal;
+  core.spend = spend;
+  core.famlog = createFamilyLog(core);
+  core.logFamily = core.famlog.logFamily;
   core.planning = createPlanning(core);
+  core.approvals = createApprovals(core);
   core.payments = createPayments(core, payments);
   const insights = createInsights(core);
 
   /** Everything that should happen "on a schedule" (today: allowances). */
   async function runScheduled() {
     const result = { allowances: await runAllowances(), reminders: await core.chores.remindDue() };
+    await core.famlog.cleanupLog();
     if (core.mail.available()) {
       result.digests = (await core.mail.sendDigests()).queued;
       await core.mail.flush({ max: 20 });
@@ -929,6 +1014,9 @@ export function createBank(db, clock = () => new Date(), { payments = null, data
     ...core.recap,
     ...core.coparents,
     ...core.planning,
+    ...core.approvals,
+    logFamily: core.logFamily,
+    familyLog: core.famlog.familyLog,
     runAs,
     emailAvailable: core.mail.available,
     emailPrefs: core.mail.prefsOf,

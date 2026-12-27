@@ -1,7 +1,7 @@
 import { h, setBusy } from '../../dom.js';
 import { icon } from '../../icons.js';
 import { api } from '../../api.js';
-import { formModal, confirmModal, moneyField, textField, pickerGrid, toast, confetti } from '../../ui.js';
+import { formModal, confirmModal, moneyField, textField, pickerGrid, toast, confetti, segmented } from '../../ui.js';
 import { money, moneyCompact, CATEGORY, GOAL_EMOJI, localYmd, formatDay } from '../../format.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -23,7 +23,7 @@ export function spendDialog({ kid, onDone }) {
   const remaining = kid.weeklyLimitCents != null ? Math.max(0, kid.weeklyLimitCents - kid.spent7dCents) : null;
   formModal({
     title: 'Spend money',
-    subtitle: 'Record something you bought.',
+    subtitle: kid.approvalOverCents != null ? `Record something you bought. Purchases of ${money(kid.approvalOverCents)} or more need your parent’s OK first.` : 'Record something you bought.',
     accent: kid.color,
     fields: [
       h('div', { class: 'balance-line' }, h('span', null, 'You have'), h('b', null, money(kid.balanceCents))),
@@ -36,7 +36,19 @@ export function spendDialog({ kid, onDone }) {
     onSubmit: async () => {
       const cents = amount.getCents();
       if (!(cents > 0)) throw new Error('Type how much you spent.');
-      await api.post('/kid/spend', { amountCents: cents, category, note: note.input.value || null });
+      const body = { amountCents: cents, category, note: note.input.value || null };
+      const askFirst = async () => {
+        await api.post('/kid/spend-requests', body);
+        toast('That’s a big one, so I asked your parent first 🛒', { emoji: '🙋' });
+        onDone?.();
+      };
+      if (kid.approvalOverCents != null && cents >= kid.approvalOverCents) return askFirst();
+      try {
+        await api.post('/kid/spend', body);
+      } catch (err) {
+        if (err.code === 'needs_approval') return askFirst(); // the line moved since this screen loaded
+        throw err;
+      }
       toast(`Spent ${money(cents)} on ${CATEGORY[category].label.toLowerCase()}`, { emoji: CATEGORY[category].emoji });
       onDone?.();
     },
@@ -64,23 +76,25 @@ export function askDialog({ kid, onDone }) {
 }
 
 export function newGoalDialog({ kid, today, onDone }) {
-  const name = textField({ label: 'What are you saving for?', placeholder: 'e.g. New skateboard', maxlength: 40, autofocus: true });
+  let kind = 'save';
+  const kindPick = segmented({ label: 'What kind of goal', options: [['save', 'Save for something'], ['give', 'Give to someone 💝']], get: () => kind, set: (v) => (kind = v) });
+  const name = textField({ label: 'What is it for?', placeholder: 'e.g. New skateboard, or Animal shelter', maxlength: 40, autofocus: true });
   let emoji = GOAL_EMOJI[0];
   const emojis = pickerGrid({ items: GOAL_EMOJI, value: emoji, className: 'emoji-grid', label: 'Pick an icon', render: (e) => h('button', { class: 'emoji-btn', 'aria-label': e }, e), onPick: (e) => (emoji = e) });
-  const target = moneyField({ label: 'How much does it cost?', quick: [2000, 5000, 10000], autofocus: false });
+  const target = moneyField({ label: 'How much do you need?', quick: [2000, 5000, 10000], autofocus: false });
   const when = h('input', { class: 'input', id: 'goal-date', type: 'date', min: today ?? localYmd(new Date()) });
   const whenField = h('div', { class: 'field' }, h('label', { for: 'goal-date' }, 'Want it by… (optional)'), when, h('div', { class: 'hint' }, 'Pick a date and we’ll work out how much to save each week.'));
   formModal({
     title: 'New savings goal',
     subtitle: 'Set a target and watch it fill up.',
     accent: kid.color,
-    fields: [name.el, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Pick an icon'), emojis.el), target.el, whenField],
+    fields: [kindPick, name.el, h('div', { class: 'field' }, h('span', { class: 'label' }, 'Pick an icon'), emojis.el), target.el, whenField],
     submitLabel: 'Start saving',
     onSubmit: async () => {
       const cents = target.getCents();
       if (!(cents >= 100)) throw new Error('A goal is at least $1.');
-      await api.post('/kid/goals', { name: name.input.value, emoji, targetCents: cents, targetDate: when.value || null });
-      toast('Goal created — let’s go!', { emoji });
+      await api.post('/kid/goals', { name: name.input.value, emoji, targetCents: cents, targetDate: when.value || null, kind });
+      toast(kind === 'give' ? 'Goal created. How kind! 💝' : 'Goal created — let’s go!', { emoji });
       onDone?.();
     },
   });
@@ -114,15 +128,16 @@ export function goalMoneyDialog({ mode, goal, kid, onDone }) {
 }
 
 export function buyGoalDialog({ goal, kid, onDone }) {
+  const give = goal.kind === 'give';
   confirmModal({
-    title: `Buy “${goal.name}”?`,
-    text: `You’ve saved ${money(goal.savedCents)} for this. Buying it uses up that money, and your parent will see it. 🎉`,
-    confirmLabel: 'Yes, buy it!',
+    title: give ? `Give to “${goal.name}”?` : `Buy “${goal.name}”?`,
+    text: give ? `You’ve saved ${money(goal.savedCents)} to give. Giving it uses up that money, and your parent will see it. 💝` : `You’ve saved ${money(goal.savedCents)} for this. Buying it uses up that money, and your parent will see it. 🎉`,
+    confirmLabel: give ? 'Yes, give it!' : 'Yes, buy it!',
     tone: 'primary',
     onConfirm: async () => {
       await api.post(`/kid/goals/${goal.id}/purchase`);
       confetti();
-      toast(`Enjoy your ${goal.name}!`, { emoji: goal.emoji });
+      toast(give ? `Thank you for giving to ${goal.name}!` : `Enjoy your ${goal.name}!`, { emoji: goal.emoji });
       onDone?.();
     },
   });
@@ -204,17 +219,36 @@ export function goalCard(goal, kid, { onChange, today }) {
   const funded = goal.savedCents >= goal.targetCents;
   const p = Math.min(1, goal.savedCents / goal.targetCents);
   const actions = [];
-  if (funded) actions.push(h('button', { class: 'btn btn-primary', disabled: kid.frozen, onClick: () => buyGoalDialog({ goal, kid, onDone: onChange }) }, '🎉 Buy it!'));
+  if (funded) actions.push(h('button', { class: 'btn btn-primary', disabled: kid.frozen, onClick: () => buyGoalDialog({ goal, kid, onDone: onChange }) }, goal.kind === 'give' ? '💝 Give it!' : '🎉 Buy it!'));
   else actions.push(h('button', { class: 'btn btn-accent', disabled: kid.balanceCents <= 0, onClick: () => goalMoneyDialog({ mode: 'save', goal, kid, onDone: onChange }) }, icon('plus', 18), 'Add money'));
   if (goal.savedCents > 0) actions.push(h('button', { class: 'btn', onClick: () => goalMoneyDialog({ mode: 'withdraw', goal, kid, onDone: onChange }) }, 'Take out'));
+  if (!funded) actions.push(helpButton(goal, onChange));
   actions.push(h('button', { class: 'btn btn-ghost btn-icon', 'aria-label': `Remove ${goal.name}`, title: 'Remove goal', onClick: () => removeGoalDialog({ goal, onDone: onChange }) }, icon('trash', 18)));
   return h(
     'article',
     { class: `card goal-card ${funded ? 'done' : ''}` },
-    h('div', { class: 'goal-top' }, goalRing(goal), h('div', { class: 'grow' }, h('h3', { style: { fontSize: '1.1875rem', fontWeight: 800 } }, goal.name), h('div', { class: 'muted', style: { fontWeight: 600 } }, `${money(goal.savedCents)} of ${moneyCompact(goal.targetCents)}`), h('div', { class: 'small', style: { fontWeight: 700, color: funded ? 'var(--pos)' : 'var(--text-2)' } }, funded ? 'Fully funded! 🎉' : `${Math.round(p * 100)}% there`))),
+    h('div', { class: 'goal-top' }, goalRing(goal), h('div', { class: 'grow' }, h('h3', { style: { fontSize: '1.1875rem', fontWeight: 800 } }, goal.name, goal.kind === 'give' ? ' 💝' : ''), h('div', { class: 'muted', style: { fontWeight: 600 } }, `${money(goal.savedCents)} of ${moneyCompact(goal.targetCents)}`), h('div', { class: 'small', style: { fontWeight: 700, color: funded ? 'var(--pos)' : 'var(--text-2)' } }, funded ? 'Fully funded! 🎉' : `${Math.round(p * 100)}% there`))),
     funded ? null : h('div', { class: `small goal-plan ${line?.tone ?? ''}` }, icon('calendar', 15), h('span', { class: 'grow' }, line ? line.text : 'No date yet'), h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onClick: () => goalDateDialog({ goal, kid, today, onDone: onChange }) }, goal.targetDate ? 'Change date' : 'Set a date')),
     h('div', { class: 'cluster', style: { gap: '8px' } }, actions),
   );
+}
+
+/** "Can you help?": tells your parents once a day. It asks for nothing in particular. */
+function helpButton(goal, onChange) {
+  const asked = goal.helpAskedAt && Date.now() - new Date(goal.helpAskedAt).getTime() < 24 * 60 * 60 * 1000;
+  const b = h('button', { class: 'btn btn-ghost', type: 'button', disabled: !!asked, title: asked ? 'You asked today' : 'Let your parents know you’d love some help' }, asked ? 'Asked today' : '🙋 Ask for help');
+  b.addEventListener('click', async () => {
+    setBusy(b, true);
+    try {
+      await api.post(`/kid/goals/${goal.id}/ask-help`, {});
+      toast('Your parents know you’d love some help', { emoji: '🙋' });
+      onChange();
+    } catch (e) {
+      toast(e.message, { tone: 'error' });
+      setBusy(b, false);
+    }
+  });
+  return b;
 }
 
 export function goalMini(goal) {

@@ -83,23 +83,30 @@ function allowanceCard(d, refresh) {
   );
 }
 
+/** Limits, ask-first and save-first, saved together. */
 function limitsCard(d, refresh) {
   const kid = d.kid;
   let limitOn = kid.weeklyLimitCents != null;
   let capOn = kid.maxRequestCents != null;
   const limit = moneyField({ label: 'Weekly spending limit', value: kid.weeklyLimitCents ?? 2000, quick: [], autofocus: false });
   const cap = moneyField({ label: 'Biggest request they can make', value: kid.maxRequestCents ?? 2000, quick: [], autofocus: false });
+  let askOn = kid.approvalOverCents != null;
+  const ask = moneyField({ label: 'Ask first at or over', value: kid.approvalOverCents ?? 2000, quick: [], autofocus: false });
+  const askBox = h('div', { class: 'subpanel' }, ask.el, h('div', { class: 'tiny muted' }, `${kid.name} asks you before spending this much or more. Nothing is held: the money stays in their account until you say yes. Buying a finished savings goal isn’t affected.`));
+  const pct = h('select', { class: 'select', id: 'autosave', 'aria-label': 'Save first' }, [0, 10, 20, 30, 40, 50].map((v) => h('option', { value: String(v), selected: v === (kid.autosavePct ?? 0) }, v === 0 ? 'Off' : `${v}% of each allowance`)));
   const limitBox = h('div', { class: 'subpanel' });
   const capBox = h('div', { class: 'subpanel' });
   const sync = () => {
     limitBox.hidden = !limitOn;
     capBox.hidden = !capOn;
+    askBox.hidden = !askOn;
   };
   limitBox.append(limit.el, h('div', { class: 'tiny muted' }, `Counts everything ${kid.name} spends in any rolling 7 days. Savings-goal purchases don’t count, but you’ll be notified.`));
   capBox.append(cap.el);
   sync();
   const swLimit = switchControl({ checked: limitOn, label: 'Weekly spending limit', onChange: (v) => { limitOn = v; sync(); } });
   const swCap = switchControl({ checked: capOn, label: 'Request cap', onChange: (v) => { capOn = v; sync(); } });
+  const swAsk = switchControl({ checked: askOn, label: 'Ask first on bigger purchases', onChange: (v) => { askOn = v; sync(); } });
 
   const save = h('button', { class: 'btn btn-primary', type: 'button' }, 'Save limits');
   save.addEventListener('click', async () => {
@@ -107,9 +114,11 @@ function limitsCard(d, refresh) {
     const c = cap.getCents();
     if (limitOn && !(l >= 100)) return toast('The weekly limit is at least $1.', { tone: 'error' });
     if (capOn && !(c >= 100)) return toast('The request cap is at least $1.', { tone: 'error' });
+    const a = ask.getCents();
+    if (askOn && !(a >= 100)) return toast('The ask-first amount is at least $1.', { tone: 'error' });
     setBusy(save, true);
     try {
-      await api.put(`/kids/${kid.id}/controls`, { weeklyLimitCents: limitOn ? l : null, maxRequestCents: capOn ? c : null });
+      await api.put(`/kids/${kid.id}/controls`, { weeklyLimitCents: limitOn ? l : null, maxRequestCents: capOn ? c : null, approvalOverCents: askOn ? a : null, autosavePct: Number(pct.value) });
       toast('Limits saved', { emoji: '🛡️' });
       refresh({ silent: true });
     } catch (e) {
@@ -127,6 +136,11 @@ function limitsCard(d, refresh) {
     h('hr', { class: 'divider' }),
     h('div', { class: 'control' }, h('div', null, h('b', null, 'Cap on money requests'), h('div', { class: 'desc' }, 'Limit how much they can ask for at once.')), swCap.el),
     capBox,
+    h('hr', { class: 'divider' }),
+    h('div', { class: 'control' }, h('div', null, h('b', null, 'Ask first on bigger purchases'), h('div', { class: 'desc' }, 'They need your yes before a purchase over an amount you pick.')), swAsk.el),
+    askBox,
+    h('hr', { class: 'divider' }),
+    h('div', { class: 'field' }, h('label', { for: 'autosave' }, h('b', null, 'Save first')), pct, h('div', { class: 'hint' }, `Part of each allowance goes straight into ${kid.name}’s first savings goal (it’s still their allowance, nothing is added). With no goal, they keep all of it.`)),
     kid.weeklyLimitCents != null ? h('div', { style: { marginTop: '18px' } }, meter({ label: 'Spent in the last 7 days', value: kid.spent7dCents, max: kid.weeklyLimitCents, textRight: `${money(kid.spent7dCents)} of ${moneyCompact(kid.weeklyLimitCents)}` })) : null,
     h('div', { style: { marginTop: '16px' } }, save),
   );

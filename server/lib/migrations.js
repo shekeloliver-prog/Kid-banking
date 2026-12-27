@@ -240,4 +240,41 @@ export const MIGRATIONS = [
       `CREATE INDEX IF NOT EXISTS chore_offers_kid ON chore_offers(kid_id, id DESC)`,
     ],
   },
+  {
+    version: 7,
+    name: 'ask-first purchases, family log, giving goals, save-first',
+    statements: [
+      // Purchases at or over this amount need a parent's yes first (null = never).
+      `ALTER TABLE kid_controls ADD COLUMN approval_over_cents INTEGER`,
+      // The share of each allowance (0, 10 … 50) that goes straight into the kid's first goal.
+      `ALTER TABLE kid_controls ADD COLUMN autosave_pct INTEGER NOT NULL DEFAULT 0`,
+      // A goal is either something to buy ('save') or something to give ('give'); a kid can ask for help once a day.
+      `ALTER TABLE goals ADD COLUMN kind TEXT NOT NULL DEFAULT 'save'`,
+      `ALTER TABLE goals ADD COLUMN help_asked_at TEXT`,
+      `CREATE TABLE IF NOT EXISTS spend_approvals (
+         id            INTEGER PRIMARY KEY AUTOINCREMENT,
+         kid_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+         amount_cents  INTEGER NOT NULL CHECK (amount_cents > 0),
+         category      TEXT NOT NULL,
+         note          TEXT,
+         status        TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'declined', 'cancelled')),
+         response_note TEXT,
+         created_at    TEXT NOT NULL,
+         decided_at    TEXT
+       )`,
+      `CREATE INDEX IF NOT EXISTS spend_approvals_kid ON spend_approvals(kid_id, id DESC)`,
+      // Who changed what in a family: settings, people and decisions (money moves already have the activity feed).
+      `CREATE TABLE IF NOT EXISTS family_log (
+         id         INTEGER PRIMARY KEY AUTOINCREMENT,
+         family_id  INTEGER NOT NULL,
+         actor_id   INTEGER,
+         actor_name TEXT,
+         icon       TEXT NOT NULL,
+         text       TEXT NOT NULL,
+         kid_id     INTEGER,
+         created_at TEXT NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS family_log_family ON family_log(family_id, id DESC)`,
+    ],
+  },
 ];

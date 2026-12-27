@@ -12,6 +12,7 @@ export const BADGES = [
   { key: 'chore_10', emoji: '🌟', title: 'Chore Champ', text: 'Finished 10 chores' },
   { key: 'learner', emoji: '💡', title: 'Curious Mind', text: 'Passed a first Money Smarts lesson' },
   { key: 'streak_3', emoji: '🔥', title: 'On a Roll', text: 'Learned something 3 days in a row' },
+  { key: 'giver', emoji: '💝', title: 'Kind Heart', text: 'Gave money to someone or something' },
   { key: 'whiz', emoji: '🎓', title: 'Money Whiz', text: 'Passed every Money Smarts lesson' },
 ];
 
@@ -24,6 +25,7 @@ const RULES = {
   chore_10: (s) => s.chores >= 10,
   learner: (s) => s.lessons >= 1,
   streak_3: (s) => s.streak >= 3,
+  giver: (s) => s.gave >= 1,
   whiz: (s) => s.lessons >= LESSONS.length,
 };
 
@@ -37,8 +39,9 @@ export function createBadges(core) {
          (SELECT COUNT(*) FROM goals WHERE kid_id = ? AND status = 'purchased') AS bought,
          (SELECT COALESCE(SUM(-amount_cents), 0) FROM transactions WHERE user_id = ? AND kind IN ('goal_save', 'goal_release')) AS saved,
          (SELECT COUNT(*) FROM chore_claims WHERE kid_id = ? AND status = 'approved') AS chores,
-         (SELECT COUNT(DISTINCT lesson_key) FROM lesson_attempts WHERE kid_id = ? AND passed = 1) AS lessons`,
-    ).get(kidId, kidId, kidId, kidId, kidId);
+         (SELECT COUNT(DISTINCT lesson_key) FROM lesson_attempts WHERE kid_id = ? AND passed = 1) AS lessons,
+         (SELECT COUNT(*) FROM transactions WHERE user_id = ? AND category = 'giving') AS gave`,
+    ).get(kidId, kidId, kidId, kidId, kidId, kidId);
     return { ...base, streak: await core.lessons.streakFor(kidId) };
   }
 

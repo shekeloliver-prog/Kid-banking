@@ -270,7 +270,9 @@ export function describeTx(tx, view) {
     case 'goal_release':
       return { icon: 'target', tone: 'warn', title: view === 'parent' ? `${who} took money out of “${goalName}”` : `Took out of “${goalName}”`, sub: null, neutral: true };
     case 'goal_purchase':
-      return { icon: 'gift', tone: 'neg', title: view === 'parent' ? `${who} bought “${goalName}”` : `Bought “${goalName}”`, sub: '🎉 Goal reached' };
+      return tx.category === 'giving'
+        ? { icon: 'heart', tone: 'neg', title: view === 'parent' ? `${who} gave to “${goalName}”` : `Gave to “${goalName}”`, sub: '💝 Goal reached' }
+        : { icon: 'gift', tone: 'neg', title: view === 'parent' ? `${who} bought “${goalName}”` : `Bought “${goalName}”`, sub: '🎉 Goal reached' };
     case 'chore_out':
       return { icon: 'check', tone: 'info', title: `Chore reward to ${cp}`, sub: tx.note };
     case 'chore_in':

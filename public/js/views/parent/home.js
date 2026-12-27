@@ -7,6 +7,7 @@ import { isReal } from '../../plan.js';
 import { money, greeting } from '../../format.js';
 import { activityList, emptyState, countUp } from '../../ui.js';
 import { offerItem } from './offers.js';
+import { approvalItem } from './approvals.js';
 import { upcomingPreview } from '../upcoming.js';
 import { kidCard, requestItem, choreClaimItem, addFundsDialog, moneyDialog, addKidDialog } from './parts.js';
 
@@ -98,12 +99,13 @@ export const homeView = defineView({
         stat('trend', 'Spent this week', money(d.totals.spent7dCents), 'last 7 days'),
       ),
       d.kids.length ? weekPeek() : null,
-      d.pendingRequests.length || d.pendingChores.length || d.pendingOffers.length
+      d.pendingRequests.length || d.pendingChores.length || d.pendingOffers.length || d.pendingApprovals.length
         ? h(
             'section',
             null,
             h('div', { class: 'section-head' }, h('h2', null, 'Waiting for you'), h('a', { class: 'link', href: '#/requests' }, 'View all', icon('right', 16))),
             h('div', { class: 'card card-flush' }, [
+              ...d.pendingApprovals.slice(0, 3).map((a) => approvalItem(a, { onDone: refresh })),
               ...d.pendingOffers.slice(0, 3).map((o) => offerItem(o, { onDone: refresh })),
               ...d.pendingChores.slice(0, 3).map((c) => choreClaimItem(c, { onDone: refresh })),
               ...d.pendingRequests.slice(0, 3).map((r) => requestItem(r, { onDone: refresh })),

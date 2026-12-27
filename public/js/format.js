@@ -84,6 +84,7 @@ export const CATEGORY = {
   books: { emoji: '📚', label: 'Books' },
   fun: { emoji: '🎬', label: 'Fun' },
   gifts: { emoji: '🎁', label: 'Gifts' },
+  giving: { emoji: '💝', label: 'Giving' },
   other: { emoji: '✨', label: 'Other' },
 };
 
@@ -146,4 +147,4 @@ export function weekRange(start, end) {
 
 export const KUDOS_EMOJI = ['⭐', '🌟', '👏', '💪', '🎉', '🏆', '❤️', '🚀', '🧠', '🙌'];
 export const CHEER_IDEAS = ['Great job today!', 'So proud of you', 'Thanks for helping out', 'Nice saving!', 'Way to go on that test', 'You stayed kind. I noticed!'];
-export const GOAL_EMOJI = ['🎯', '🚲', '🎮', '🧸', '📱', '🎧', '👟', '🎸', '⚽', '🎨', '🚀', '📚', '🎁', '🏕️', '🛹', '🐶'];
+export const GOAL_EMOJI = ['🎯', '🚲', '🎮', '🧸', '📱', '🎧', '👟', '🎸', '⚽', '🎨', '🚀', '📚', '🎁', '🏕️', '🛹', '🐶', '💝', '🐾', '🌍'];

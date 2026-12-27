@@ -103,6 +103,7 @@ export function createCoParents(core) {
       if (!m) throw new HttpError(404, 'not_found', "That person isn't in your family.");
       await purgeCoParent(m.id, ownerId);
       await notify(ownerId, { icon: '👋', title: `${m.name} was removed from your family`, link: '#/settings', family: true });
+      await core.logFamily(ownerId, { icon: '👋', text: `Removed ${m.name} from the family` });
       return { name: m.name };
     });
   }
@@ -114,12 +115,14 @@ export function createCoParents(core) {
       if (!me?.family_owner_id) throw new HttpError(403, 'owner_only', "The family's owner can't leave. Delete the account instead, or ask a co-parent to start their own.");
       await purgeCoParent(coParentId, me.family_owner_id);
       await notify(me.family_owner_id, { icon: '👋', title: `${me.name} left your family`, link: '#/settings', family: true });
+      await core.logFamily(me.family_owner_id, { icon: '👋', text: `${me.name} left the family` });
     });
   }
 
   /** Tells the family's parents that someone is about to join (called before the new account exists, so it doesn't tell them about themselves). */
   async function announceCoParent(ownerId, name) {
     await notify(ownerId, { icon: '👪', title: `${name} joined your family`, body: 'They can now help look after your kids.', link: '#/settings', family: true });
+    await core.logFamily(ownerId, { icon: '👪', text: `${name} joined the family` });
   }
 
   return { announceCoParent, familyMembers: members, pendingInvites, createInvite, revokeInvite, spendInvite, markInviteUsedBy, removeMember, leaveFamily, purgeCoParent };

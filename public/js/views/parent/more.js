@@ -7,6 +7,7 @@ const ITEMS = [
   ['#/calendar', 'calendar', 'Coming up', 'Allowance days, due chores and goal dates'],
   ['#/recap', 'calendar', 'Weekly recap', 'How each kid’s week went'],
   ['#/insights', 'trend', 'Insights', 'Spending, saving and earning'],
+  ['#/log', 'list', 'Family log', 'Who changed what, and who answered what'],
   ['#/safety', 'shield', 'Safety', 'Two-factor sign-in and kids’ logins'],
   ['#/funding', 'wallet', 'Funding', 'Add money and manage cards'],
   ['#/settings', 'sliders', 'Settings', 'Co-parents, email, house rules, devices'],

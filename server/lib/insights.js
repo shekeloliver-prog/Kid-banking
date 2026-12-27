@@ -44,7 +44,7 @@ export function createInsights({ q, clock, parentZone, ownKid }) {
       if (!bucket) continue;
       if (g.kind === 'spend' || g.kind === 'goal_purchase') {
         const spent = -g.total;
-        const cat = g.kind === 'goal_purchase' ? 'goals' : g.category || 'other';
+        const cat = g.kind === 'goal_purchase' ? (g.category === 'giving' ? 'giving' : 'goals') : g.category || 'other';
         totals.spentCents += spent;
         bucket.spentCents += spent;
         categories.set(cat, (categories.get(cat) ?? 0) + spent);
@@ -82,7 +82,42 @@ export function createInsights({ q, clock, parentZone, ownKid }) {
     };
   }
 
-  return { insights };
+  /** A kid's own look at where their money came from and went, for the last `days`. */
+  async function kidInsights(kidId, days = 30) {
+    const since = new Date(clock().getTime() - days * DAY_MS).toISOString();
+    const rows = await q('SELECT kind, category, SUM(amount_cents) AS total FROM transactions WHERE user_id = ? AND created_at > ? GROUP BY kind, category').all(kidId, since);
+    const earned = { totalCents: 0, choresCents: 0, allowanceCents: 0, giftsCents: 0 };
+    const cats = new Map();
+    let spentCents = 0;
+    let savedCents = 0;
+    let gaveCents = 0;
+    for (const r of rows) {
+      if (r.kind === 'spend' || r.kind === 'goal_purchase') {
+        const cents = -r.total;
+        const cat = r.kind === 'goal_purchase' ? (r.category === 'giving' ? 'giving' : 'goals') : r.category || 'other';
+        spentCents += cents;
+        if (cat === 'giving') gaveCents += cents;
+        cats.set(cat, (cats.get(cat) ?? 0) + cents);
+      } else if (EARNED_KINDS.includes(r.kind)) {
+        earned.totalCents += r.total;
+        if (r.kind === 'chore_in') earned.choresCents += r.total;
+        if (r.kind === 'allowance_in') earned.allowanceCents += r.total;
+        if (r.kind === 'receive') earned.giftsCents += r.total;
+      } else if (r.kind === 'goal_save' || r.kind === 'goal_release') {
+        savedCents += -r.total;
+      }
+    }
+    return {
+      days,
+      earned,
+      spentCents,
+      gaveCents,
+      savedCents,
+      categories: [...cats].map(([category, cents]) => ({ category, spentCents: cents })).sort((a, b) => b.spentCents - a.spentCents),
+    };
+  }
+
+  return { insights, kidInsights };
 }
 
 // ───────────── CSV ─────────────
